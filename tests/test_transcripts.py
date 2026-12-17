@@ -13,7 +13,7 @@ class ClaudeCodeTest(HomeTest):
 
     def test_messages_in_order(self):
         s = self.read()
-        kinds = [(i.kind, i.who) for i in s.items]
+        kinds = [(i.kind, i.who or i.name) for i in s.items]
         self.assertEqual(kinds, [
             ("you", ""), ("think", ""), ("tool", "Bash"), ("tool", "Agent"), ("ai", ""), ("you", ""), ("you", ""),
             ("you", ""), ("note", "Command output"), ("compacted", ""), ("summary", "")])
@@ -78,8 +78,8 @@ class CodexTest(HomeTest):
     def test_tools(self):
         s = self.read()
         cmd, patch = s.items[2], s.items[3]
-        self.assertEqual((cmd.who, cmd.text, cmd.output), ("exec_command", "ls src", "main.py\n"))
-        self.assertEqual((patch.who, patch.output), ("apply_patch", "Patch applied"))
+        self.assertEqual((cmd.name, cmd.text, cmd.output), ("exec_command", "ls src", "main.py\n"))
+        self.assertEqual((patch.name, patch.output), ("apply_patch", "Patch applied"))
         self.assertIn("+def health(): pass", patch.input)
 
     def test_facts(self):
@@ -103,5 +103,21 @@ class TimeTest(unittest.TestCase):
         self.assertIsNone(parse_time(12))
 
 
+
+class CodexRequestTest(HomeTest):
+    def test_shows_only_your_request_and_the_file_names(self):
+        from helpers import cx
+        text = ("<in-app-browser-context source=\"x\">\n# In app browser:\n- tab\n</in-app-browser-context>\n\n"
+                "# Files mentioned by the user:\n\n## Photo 1.jpg: /tmp/a.jpg\n\n## Photo 2.jpg: /tmp/b.jpg\n\n"
+                "## My request for Codex:\nMake it blue.\n")
+        path = self.tmp / "rollout.jsonl"
+        jsonl(path, [cx("session_meta", 0, {"id": "c9", "cwd": "/Users/you/x"})] + [
+            cx("response_item", i + 1, {"type": "message", "role": "user", "content": [{"type": "input_text", "text": t}]})
+            for i, t in enumerate([text, "# Chrome tabs:\n- one\n\n## My request:\nHi", "## Notes\nplain text"])])
+        self.assertEqual([i.text for i in read_codex(path).items],
+                         ["(Files: Photo 1.jpg, Photo 2.jpg)\n\nMake it blue.", "Hi", "## Notes\nplain text"])
+
+
 if __name__ == "__main__":
     unittest.main()
+

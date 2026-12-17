@@ -29,8 +29,8 @@ class PagesTest(HomeTest):
         self.build()
         cc_list = self.page("claude-code.html")
         self.assertIn("Fix the login page", cc_list)
-        self.assertIn("/Users/you/projects/demo · 4 messages", cc_list)
-        self.assertIn("1 session · from ~/.claude", cc_list)
+        self.assertIn("/Users/you/projects/demo · 4 prompts", cc_list)
+        self.assertIn("<p class=\"meta\">1 session</p>", cc_list)
         self.assertNotIn("Untitled", cc_list)                 # s2 holds only /clear
         self.assertNotIn("Check tests", cc_list)              # a subagent: linked from its session instead
         codex_list = self.page("codex.html")
@@ -52,14 +52,14 @@ class PagesTest(HomeTest):
         self.assertIn("The conversation was compacted here", p)
         pic = re.search(r'<img src="\.\./files/([0-9a-f]{20}\.png)"', p).group(1)
         self.assertTrue((self.out / "pages" / "files" / pic).is_file())
-        raw = re.search(r'Transcript file: <a href="([^"]+)"', p).group(1)
+        raw = re.search(r'Original file: <a href="([^"]+)"', p).group(1)
         self.assertTrue(raw.startswith("file:///") and raw.endswith("/s1.jsonl"))
 
     def test_subagent_and_review_pages(self):
         self.build()
         sub = self.page("pages/claude-code/s1-agent-a1.html")
         self.assertIn("<h1>Check tests</h1>", sub)
-        self.assertIn('href="../../pages/claude-code/s1.html">Open the session that started it', sub)
+        self.assertIn('Started by <a href="../../pages/claude-code/s1.html">another session', sub)
         parent = self.page("pages/codex/c1.html")
         self.assertIn("Automatic review, 25 Oct 2026, 13:05", parent)
         self.assertIn("Low risk", self.page("pages/codex/c2.html"))

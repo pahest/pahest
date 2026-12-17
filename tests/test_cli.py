@@ -39,7 +39,8 @@ class ViewTest(HomeTest):
         self.assertEqual(len(opened), 1)
         self.assertFalse(Path(opened[0][7:]).exists())
         self.assertIn("Claude Code", out)
-        self.assertIn("The temporary pages are deleted", out)
+        self.assertIn("1 session\n", out)
+        self.assertIn("Closed.", out)
         self.assertEqual(self.snapshot(), before)
 
     def test_ctrl_c_deletes_the_pages_too(self):
@@ -55,10 +56,13 @@ class ViewTest(HomeTest):
         self.assertIn("pahest backup", out)
 
     def test_removes_pages_left_by_a_run_that_was_killed(self):
-        left = Path(tempfile.mkdtemp(prefix="pahest-view-"))
-        (left / ".pid").write_text("999999")
-        cli._remove_old_views()
+        left = Path(tempfile.mkdtemp(prefix="pahest-view-999999-"))
+        running = Path(tempfile.mkdtemp(prefix=f"pahest-view-{os.getppid()}-"))
+        self.addCleanup(lambda: running.exists() and running.rmdir())
+        with mock.patch("webbrowser.open"), mock.patch("builtins.input", return_value=""):
+            run(stdin=Tty())
         self.assertFalse(left.exists())
+        self.assertTrue(running.exists())
 
 
 class BackupTest(HomeTest):
@@ -81,6 +85,38 @@ class BackupTest(HomeTest):
             code, out = run("restore", b.name, str(self.tmp / "restored"))
         self.assertEqual(code, 0, out)
         self.assertTrue((self.tmp / "restored/.claude/projects/-Users-you-projects-demo/s1.jsonl").is_file())
+
+    def test_two_backups_in_the_same_second(self):
+        root = self.tmp / "backups"
+        with mock.patch("time.sleep") as sleep, mock.patch.object(cli, "datetime") as dt:
+            from datetime import datetime
+            times = iter([datetime(2026, 10, 26, 10, 0, 0)] * 6 + [datetime(2026, 10, 26, 10, 0, 1)] * 6)
+            dt.now.side_effect = lambda *a: next(times)
+            self.assertEqual(run("backup", str(root))[0], 0)
+            code, out = run("backup", str(root))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(d.name for d in root.iterdir()), ["2026-10-26-10-00-00", "2026-10-26-10-00-01"])
+
+    def test_second_backup_has_the_new_pages(self):
+        root = self.tmp / "backups"
+        run("backup", str(root))
+        s1 = self.home / ".claude/projects/-Users-you-projects-demo/s1.jsonl"
+        s1.write_text(s1.read_text().replace("Fix the login page", "Fix the signup page"))
+        with mock.patch("time.sleep"):
+            run("backup", str(root))
+        old, new = sorted(root.iterdir())
+        page = "pages/claude-code/s1.html"
+        self.assertIn("signup", (new / page).read_text())
+        self.assertNotIn("signup", (old / page).read_text())
+        sub = "pages/claude-code/s1-agent-a1.html"
+        self.assertEqual((new / sub).read_text(), (old / sub).read_text())
+
+    def test_lists_backups_in_another_folder(self):
+        root = self.tmp / "disk" / "backups"
+        run("backup", str(root))
+        code, out = run("restore", str(root))
+        self.assertEqual(code, 0)
+        self.assertIn(next(root.iterdir()).name, out)
 
     def test_restore_never_replaces_files(self):
         root = self.tmp / "backups"
@@ -123,7 +159,7 @@ class CommandLineTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
             cli.main(["--help"])
-        self.assertIn("pahest backup [FOLDER]", out.getvalue())
+        self.assertIn("pahest restore BACKUP FOLDER", out.getvalue())
 
     def test_no_network_code(self):
         src = Path(cli.__file__).parent

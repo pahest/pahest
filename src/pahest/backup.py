@@ -15,7 +15,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import apps
 
@@ -27,20 +27,19 @@ SKIP = {".DS_Store", "node_modules", "__pycache__", ".venv"}
 class Stats:
     files: int = 0
     bytes: int = 0
-    new_space: int = 0              # bytes written in full (not as clones)
     problems: List[str] = field(default_factory=list)
+    tick: Optional[Callable[["Stats"], None]] = None     # told about the progress, every 200 files
 
     def add(self, other: "Stats") -> None:
         self.files += other.files
         self.bytes += other.bytes
-        self.new_space += other.new_space
         self.problems += other.problems
 
 
 _clonefile = None
 
 
-def _clone(src: Path, dst: Path) -> bool:
+def clone(src: Path, dst: Path) -> bool:
     """An APFS clone of a file (macOS). False where clones are not possible."""
     global _clonefile
     if _clonefile is None:
@@ -65,11 +64,12 @@ def _clone(src: Path, dst: Path) -> bool:
 def copy_file(src: Path, dst: Path, stats: Stats) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     size = src.stat().st_size
-    if not _clone(src, dst):
+    if not clone(src, dst):
         shutil.copy2(src, dst)
-        stats.new_space += size
     stats.files += 1
     stats.bytes += size
+    if stats.tick and stats.files % 200 == 0:
+        stats.tick(stats)
 
 
 def copy_tree(src: Path, dst: Path, stats: Stats, avoid: Optional[Path] = None) -> None:
@@ -125,26 +125,24 @@ def inside_apps(folder: Path) -> Optional[Path]:
     return None
 
 
-def make(root: Path, work: Path, progress=None) -> dict:
-    """Copy the apps' files into work/files. Files that the apps deleted since the previous backup in `root`
-    are kept: they are copied from there. Returns {app: Stats} and "kept": Stats."""
+def make(root: Path, work: Path, previous: Optional[Path],
+         progress: Optional[Callable[[str, Stats], None]] = None) -> Tuple[Dict[str, Stats], Stats]:
+    """Copy the apps' files into work/files. Files that the apps deleted since the `previous` backup are
+    kept: they are copied from it. Returns what was copied for each app, and what was kept."""
     src, dst = apps.on_this_computer(), apps.in_backup(work / "files")
-    previous = [b for b in backups(root) if b.resolve() != work.resolve()]
-    out = {}
+    copied: Dict[str, Stats] = {}
     for app, a, b in apps.copied(src, dst):
-        if progress:
-            progress(app)
-        copy_tree(a, b, out.setdefault(app, Stats()), avoid=root.resolve())
+        stats = copied.setdefault(app, Stats(tick=(lambda st, app=app: progress(app, st)) if progress else None))
+        copy_tree(a, b, stats, avoid=root.resolve())
     kept = Stats()
     if previous:
-        old = previous[-1] / "files"
+        old = previous / "files"
         for folder, _dirs, names in os.walk(old):
             for name in names:
                 rel = Path(folder, name).relative_to(old)
                 if not (work / "files" / rel).exists():
                     _copy_one(Path(folder, name), work / "files" / rel, kept)
-    out["kept"] = kept
-    return out
+    return copied, kept
 
 
 def readme(folder: Path, stamp: str, version: str) -> None:
@@ -155,6 +153,7 @@ def readme(folder: Path, stamp: str, version: str) -> None:
         "files/      Exact copies of the apps' files, in the same folders as in your home folder:\n"
         "            .claude and .claude.json (Claude Code), .codex (Codex),\n"
         f"            {apps.DESKTOP} (the Claude desktop app).\n"
+        "            In Finder, press Cmd+Shift+. to see the folders whose names start with a dot.\n"
         "pages/      The web pages.\n\n"
         f"To copy the files into a folder:  pahest restore {stamp} FOLDER\n", encoding="utf-8")
 

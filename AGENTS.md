@@ -21,6 +21,7 @@ Pahest shows the sessions of Claude Code, Codex and the Claude desktop app as we
 | `pages.py` | Makes the start page, one list for each app and one page for each session, in several processes. |
 | `markdown.py` | Markdown to safe HTML, for the text of the AI. |
 | `backup.py` | Copies files (as APFS clones where possible), keeps files the apps deleted, restores. |
+| `pages.py` → `_write` | In a backup, a page or picture that is the same as in the previous backup is a clone of it. |
 | `assets/` | `style.css` and `pahest.js` (the search box and "Expand all"). |
 
 A backup folder is `files/` (the apps' files, in the layout of a home folder), `pages/`, `index.html`, one list page for each app and `README.txt`.

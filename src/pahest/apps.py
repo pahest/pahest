@@ -11,10 +11,13 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 from .transcripts import codex_helper, codex_meta, parse_time
 
-AGENTS = {"claude-code": "Claude Code", "codex": "Codex", "claude-desktop": "Claude desktop"}
+# The apps, by the short name that Pahest uses for files: the name of the app, and the name of its AI.
+NAMES = {"claude-code": "Claude Code", "codex": "Codex", "claude-desktop": "Cowork (Claude desktop)"}
+AI = {"claude-code": "Claude", "codex": "Codex", "claude-desktop": "Claude"}
+WHERE = ("Pahest looks for Claude Code in ~/.claude, Codex in ~/.codex, and Cowork in the folder of the "
+         "Claude desktop app.")
 # The Claude desktop app's folder, from the home folder.
-DESKTOP = {"darwin": "Library/Application Support/Claude", "win32": "AppData/Roaming/Claude"}.get(
-    sys.platform, ".config/Claude")
+DESKTOP = "Library/Application Support/Claude" if sys.platform == "darwin" else ".config/Claude"
 
 
 @dataclass(frozen=True)
@@ -41,14 +44,14 @@ def in_backup(files: Path) -> Places:
 # What a backup copies: the sessions, and the files that go with them (prompt history, plans, pictures,
 # settings, skills). Never logins (.credentials.json, auth.json), caches, logs or installed programs.
 COPIED = (
-    ("Claude Code", "claude", ("projects", "history.jsonl", "plans", "todos", "file-history", "paste-cache",
+    ("claude-code", "claude", ("projects", "history.jsonl", "plans", "todos", "file-history", "paste-cache",
                                "settings.json", "CLAUDE.md", "keybindings.json", "skills", "agents", "commands",
                                "output-styles", "hooks")),
-    ("Claude Code", "claude_json", ("",)),
-    ("Codex", "codex", ("sessions", "archived_sessions", "session_index.jsonl", "history.jsonl", "attachments",
+    ("claude-code", "claude_json", ("",)),
+    ("codex", "codex", ("sessions", "archived_sessions", "session_index.jsonl", "history.jsonl", "attachments",
                         "generated_images", "visualizations", "memories", ".chatgpt-projects", "config.toml",
                         "AGENTS.md", "rules", "skills", "prompts", "automations")),
-    ("Claude desktop", "desktop", ("local-agent-mode-sessions", "claude-code-sessions", "claude_desktop_config.json")),
+    ("claude-desktop", "desktop", ("local-agent-mode-sessions", "claude-code-sessions", "claude_desktop_config.json")),
 )
 
 
@@ -64,30 +67,30 @@ def copied(src: Places, dst: Places) -> Iterator[Tuple[str, Path, Path]]:
 
 @dataclass
 class Found:
-    agent: str            # claude-code | codex | claude-desktop
+    app: str              # claude-code | codex | claude-desktop
     path: Path            # the transcript
-    id: str               # the name of its page: unique for the agent
+    id: str               # the name of its page: unique for the app
     parent: str = ""      # the session that started this one (a subagent)
-    label: str = ""       # a subagent: what it was for
+    title: str = ""       # the name the app keeps for it apart from the transcript, or what a subagent was for
     call: str = ""        # a Claude Code subagent: the id of the tool call that started it
     when: Optional[datetime] = None
 
 
-def _claude_sessions(agent: str, root: Path, pattern: str) -> List[Found]:
+def _claude_sessions(app: str, root: Path, pattern: str) -> List[Found]:
     """Claude Code keeps a session in <project>/<id>.jsonl, and its subagents in <project>/<id>/subagents/."""
     out = []
     for f in sorted(root.glob(pattern)):
         if "subagents" in f.parts[len(root.parts):]:
             continue
-        out.append(Found(agent, f, f.stem))
+        out.append(Found(app, f, f.stem))
         for sub in sorted((f.parent / f.stem / "subagents").glob("*.jsonl")):
             try:
                 meta = json.loads(sub.with_suffix(".meta.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 meta = {}
             meta = meta if isinstance(meta, dict) else {}
-            out.append(Found(agent, sub, f"{f.stem}-{sub.stem}", parent=f.stem, call=str(meta.get("toolUseId") or ""),
-                             label=str(meta.get("description") or meta.get("agentType") or "Subagent")))
+            out.append(Found(app, sub, f"{f.stem}-{sub.stem}", parent=f.stem, call=str(meta.get("toolUseId") or ""),
+                             title=str(meta.get("description") or meta.get("agentType") or "Subagent")))
     return out
 
 
@@ -104,13 +107,14 @@ def _codex_sessions(codex: Path) -> List[Found]:
                         newest[key] = f
                 except OSError:
                     continue
+    titles = _codex_titles(codex)
     out = []
     for key, f in sorted(newest.items()):
         meta = codex_meta(f)
         sid = str(meta.get("id") or key[-36:])
         helper = codex_helper(meta)
         out.append(Found("codex", f, sid, parent=str(meta.get("parent_thread_id") or "") if helper else "",
-                         label=helper.capitalize(), when=parse_time(meta.get("timestamp"))))
+                         title=titles.get(sid) or helper.capitalize(), when=parse_time(meta.get("timestamp"))))
     return out
 
 
@@ -120,11 +124,11 @@ def find_sessions(p: Places) -> List[Found]:
             + _claude_sessions("claude-desktop", p.desktop / "local-agent-mode-sessions", "**/*.jsonl"))
 
 
-def codex_titles(p: Places) -> Dict[str, str]:
+def _codex_titles(codex: Path) -> Dict[str, str]:
     """The names Codex gave its sessions (the newest name of each)."""
     titles: Dict[str, str] = {}
     try:
-        with open(p.codex / "session_index.jsonl", encoding="utf-8", errors="replace") as f:
+        with open(codex / "session_index.jsonl", encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     o = json.loads(line)

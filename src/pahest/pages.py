@@ -21,21 +21,21 @@ from .markdown import attr, esc
 from .transcripts import Session, parse_time, read_claude, read_codex
 
 ASSETS = Path(__file__).with_name("assets")
-AI_NAME = {"claude-code": "Claude", "codex": "Codex", "claude-desktop": "Claude"}
 
 
 @dataclass
 class Job:
     """One session page to make."""
-    agent: str
+    app: str
     path: str                       # the transcript
-    page: str                       # the page, from the top folder: pages/<agent>/<id>.html
+    page: str                       # the page, from the top folder: pages/<app>/<id>.html
     raw: str                        # the link from the page to the transcript
     title: str = ""                 # the name the app gave the session, if it keeps one apart
     parent: str = ""                # the page of the session that started this one
     children: List[Tuple[str, str]] = field(default_factory=list)   # (page, label): sessions this one started
     calls: Dict[str, str] = field(default_factory=dict)             # tool call id -> page of the subagent it started
-    previous: str = ""              # the previous backup: its pages and pictures are reused when they are the same
+    out: str = ""                   # the top folder of the pages
+    reuse: str = ""                 # the previous backup, if there is one: see _write()
 
 
 # ── small helpers ─────────────────────────────────────────────────────────────
@@ -56,7 +56,7 @@ def short_path(path: str) -> str:
     return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
 
 
-def _count(n: int, word: str) -> str:
+def count(n: int, word: str) -> str:
     return f"{n:,} {word}{'s' if n != 1 else ''}"
 
 
@@ -65,20 +65,23 @@ def _safe(name: str) -> str:
 
 
 def _write(path: Path, data, same: Optional[Path] = None) -> None:
-    """Write a file. If `same` (the file in the previous backup) has the same bytes, the file is a clone of
-    it: it then takes no more disk space."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write a file in one step (two workers can write the same picture at the same time). If `same`, the
+    file in the previous backup, has the same bytes, the new file is a clone of it: it then takes no more
+    disk space. Most pages do not change from one backup to the next."""
     data = data.encode("utf-8") if isinstance(data, str) else data
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        if same and same.is_file() and same.stat().st_size == len(data) and same.read_bytes() == data:
-            backup.copy_file(same, tmp, backup.Stats())
-        else:
-            tmp.write_bytes(data)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+        cloned = bool(same) and same.stat().st_size == len(data) and same.read_bytes() == data and backup.clone(same, tmp)
+    except OSError:
+        cloned = False
+    if not cloned:
+        tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _save(job: Job, rel: str, data) -> None:
+    _write(Path(job.out, rel), data, Path(job.reuse, rel) if job.reuse else None)
 
 
 def _link(page: Path, target: Path, top: Path) -> str:
@@ -100,14 +103,13 @@ def layout(title: str, body: str, up: str) -> str:
 
 # ── a session page ────────────────────────────────────────────────────────────
 
-def _files(files: List[Tuple[bytes, str]], out: Path, previous: str) -> str:
+def _files(files: List[Tuple[bytes, str]], job: Job) -> str:
     """Pictures and documents: saved once each (named by their content), shown or linked."""
     parts = []
     for data, ext in files:
         name = f"{hashlib.sha256(data).hexdigest()[:20]}.{ext}"
-        path = out / "pages" / "files" / name
-        if not path.exists():
-            _write(path, data, Path(previous, "pages", "files", name) if previous else None)
+        if not Path(job.out, "pages", "files", name).exists():
+            _save(job, f"pages/files/{name}", data)
         if ext == "pdf":
             parts.append(f'<a class="doc" href="../files/{name}">Document ({ext.upper()})</a>')
         else:
@@ -115,22 +117,22 @@ def _files(files: List[Tuple[bytes, str]], out: Path, previous: str) -> str:
     return f'<div class="files">{"".join(parts)}</div>' if parts else ""
 
 
-def conversation(job: Job, s: Session, out: Path) -> str:
+def conversation(job: Job, s: Session) -> str:
     html: List[str] = []
-    ai_name = AI_NAME[job.agent]
+    ai_name = apps.AI[job.app]
     side = ""                       # a heading is shown each time the speaker changes
     for it in s.items:
         t = f'<span class="t">{when(it.when, date=False)}</span>' if it.when else ""
         if it.kind == "you":
             html.append(f'<div class="msg you{" auto" if it.who else ""}"><div class="who">{esc(it.who or "You")}{t}'
-                        f'</div><div class="text">{esc(it.text)}</div>{_files(it.files, out, job.previous)}</div>')
+                        f'</div><div class="text">{esc(it.text)}</div>{_files(it.files, job)}</div>')
             side = "you"
             continue
         if it.kind in ("ai", "think", "tool") and side != "ai":
             html.append(f'<div class="who ai">{ai_name}{t}</div>')
             side = "ai"
         if it.kind == "ai":
-            html.append(f'<div class="msg ai">{markdown.to_html(it.text)}{_files(it.files, out, job.previous)}</div>')
+            html.append(f'<div class="msg ai">{markdown.to_html(it.text)}{_files(it.files, job)}</div>')
         elif it.kind == "think":
             html.append(f'<details class="think"><summary>Thinking</summary><div class="text">{esc(it.text)}</div>'
                         '</details>')
@@ -138,8 +140,8 @@ def conversation(job: Job, s: Session, out: Path) -> str:
             err = ' <span class="err">error</span>' if it.error else ""
             res = "" if it.output is None else (f'<div class="label">Result</div><pre>{esc(it.output)}</pre>'
                                                 if it.output.strip() else '<div class="label">No output</div>')
-            html.append(f'<details class="tool"><summary><b>{esc(it.who)}</b> {esc(it.text)}{err}</summary>'
-                        f'<pre>{esc(it.input)}</pre>{res}{_files(it.files, out, job.previous)}</details>')
+            html.append(f'<details class="tool"><summary><b>{esc(it.name)}</b> {esc(it.text)}{err}</summary>'
+                        f'<pre>{esc(it.input)}</pre>{res}{_files(it.files, job)}</details>')
             if it.call in job.calls:
                 html.append(f'<a class="subagent" href="../../{job.calls[it.call]}">Open this subagent\'s session →</a>')
         elif it.kind == "note":
@@ -155,30 +157,29 @@ def conversation(job: Job, s: Session, out: Path) -> str:
     return "\n".join(html)
 
 
-def session_page(job: Job, s: Session, title: str, error: str, out: Path) -> str:
-    agent = apps.AGENTS[job.agent]
+def session_page(job: Job, s: Session, title: str, error: str) -> str:
+    name = apps.NAMES[job.app]
     span = when(s.started)
     if s.ended and s.started and s.ended != s.started:
         same_day = s.ended.astimezone().date() == s.started.astimezone().date()
         span += " – " + when(s.ended, date=not same_day)
     facts = [span, short_path(s.folder), f"branch {s.branch}" if s.branch and s.branch != "HEAD" else "", s.model,
              s.where]
-    raw = Path(job.path).name
-    head = [f'<nav><a href="../../index.html">Pahest</a> › <a href="../../{job.agent}.html">{agent}</a></nav>',
+    head = [f'<nav><a href="../../index.html">Pahest</a> › <a href="../../{job.app}.html">{name}</a></nav>',
             f"<h1>{esc(title)}</h1>",
-            f'<p class="meta">{" · ".join(esc(x) for x in facts if x)}</p>',
-            f'<p class="meta">Transcript file: <a href="{attr(job.raw)}">{esc(raw)}</a>'
-            f' · <button type="button" id="expand">Expand all</button></p>']
+            f'<p class="meta">{" · ".join(esc(x) for x in facts if x)}'
+            ' · <button type="button" id="expand">Expand all</button></p>']
     if job.parent:
-        head.append(f'<p class="meta">A subagent. <a href="../../{job.parent}">Open the session that started it</a>.</p>')
+        head.append(f'<p class="meta">Started by <a href="../../{job.parent}">another session</a>.</p>')
     if error:
         head.append(f'<p class="problem">Pahest could not read all of this session: {esc(error)}</p>')
-    body = conversation(job, s, out) or '<p class="meta">This session has no messages.</p>'
+    body = conversation(job, s) or '<p class="meta">This session has no messages.</p>'
     tail = ""
     if job.children:
         links = "".join(f'<li><a href="../../{p}">{esc(label)}</a></li>' for p, label in job.children)
         tail = f'<h2>Sessions this one started ({len(job.children)})</h2><ul class="children">{links}</ul>'
-    return layout(f"{title} · {agent}", "\n".join(head) + f'\n<div class="conv">\n{body}\n</div>\n' + tail, "../../")
+    tail += f'<p class="foot">Original file: <a href="{attr(job.raw)}">{esc(Path(job.path).name)}</a></p>'
+    return layout(f"{title} · {name}", "\n".join(head) + f'\n<div class="conv">\n{body}\n</div>\n' + tail, "../../")
 
 
 def _worth_listing(s: Session) -> bool:
@@ -186,30 +187,29 @@ def _worth_listing(s: Session) -> bool:
     return any(i.kind in ("ai", "think", "tool") or (i.kind == "you" and not i.text.startswith("/")) for i in s.items)
 
 
-def render(job: Job, out: str) -> dict:
+def render(job: Job) -> dict:
     """Read one transcript and write its page. Runs in a worker process; returns what the lists need."""
-    path, top, error = Path(job.path), Path(out), ""
+    path, error = Path(job.path), ""
     try:
-        s = read_codex(path) if job.agent == "codex" else read_claude(path)
+        s = read_codex(path) if job.app == "codex" else read_claude(path)
     except Exception as e:  # noqa: BLE001 - one bad session must not stop the others
         s, error = Session(), f"{type(e).__name__}: {e}"
     title = job.title or s.title or ("Subagent" if job.parent else "Untitled session")
-    _write(top / job.page, session_page(job, s, title, error, top), Path(job.previous, job.page) if job.previous else None)
-    return {"agent": job.agent, "page": job.page, "title": title, "listed": not job.parent,
+    _save(job, job.page, session_page(job, s, title, error))
+    return {"app": job.app, "page": job.page, "title": title, "listed": not job.parent and _worth_listing(s),
             "started": s.started.isoformat() if s.started else "", "ended": s.ended.isoformat() if s.ended else "",
-            "prompts": s.prompts, "empty": not _worth_listing(s), "folder": s.folder, "where": s.where,
-            "first": s.first[:300], "error": error}
+            "prompts": s.prompts, "folder": s.folder, "where": s.where, "first": s.first[:300], "error": error}
 
 
 # ── the lists ─────────────────────────────────────────────────────────────────
 
-def list_page(agent: str, rows: List[dict], where: str) -> str:
+def list_page(app: str, rows: List[dict]) -> str:
     rows = sorted(rows, key=lambda r: r["ended"] or r["started"], reverse=True)
     groups: Dict[str, List[str]] = {}
     for r in rows:
         last = parse_time(r["ended"] or r["started"])
         month = f"{last.astimezone():%B %Y}" if last else "No date"
-        sub = [short_path(r["folder"]), _count(r["prompts"], "message"), r["where"],
+        sub = [short_path(r["folder"]), count(r["prompts"], "prompt"), r["where"] if app != "claude-desktop" else "",
                "could not be read in full" if r["error"] else ""]
         search = " ".join([r["title"], r["folder"], r["first"]]).lower()
         groups.setdefault(month, []).append(
@@ -217,21 +217,20 @@ def list_page(agent: str, rows: List[dict], where: str) -> str:
             f'<span class="t">{when(last)}</span></a><div class="sub">{esc(" · ".join(x for x in sub if x))}</div></li>')
     body = "".join(f'<section><h2>{esc(m)}</h2><ul class="list">{"".join(items)}</ul></section>'
                    for m, items in groups.items())
-    name = apps.AGENTS[agent]
+    name = apps.NAMES[app]
     return layout(name, f'<nav><a href="index.html">Pahest</a> › {name}</nav><h1>{name}</h1>'
-                        f'<p class="meta">{_count(len(rows), "session")} · from {esc(short_path(where))}</p>'
+                        f'<p class="meta">{count(len(rows), "session")}</p>'
                         '<input id="q" type="search" placeholder="Search titles, folders and first messages" autofocus>'
                         f'{body}<p id="none" class="meta" hidden>No session matches your search.</p>', "")
 
 
 def index_page(counts: Dict[str, dict], note: str) -> str:
     cards = []
-    for agent, c in counts.items():
+    for app, c in counts.items():
         last = when(parse_time(c["last"]))
-        cards.append(f'<a class="app" href="{agent}.html"><b>{apps.AGENTS[agent]}</b>'
-                     f'<span>{_count(c["sessions"], "session")}</span><span class="t">last: {esc(last)}</span></a>')
-    body = "".join(cards) or '<p>No sessions found. Pahest looks for Claude Code in ~/.claude, Codex in ~/.codex ' \
-                             'and the Claude desktop app in its own folder.</p>'
+        cards.append(f'<a class="app" href="{app}.html"><b>{apps.NAMES[app]}</b>'
+                     f'<span>{count(c["sessions"], "session")}</span><span class="t">Last: {esc(last)}</span></a>')
+    body = "".join(cards) or f'<p>No sessions found. {esc(apps.WHERE)}</p>'
     return layout("Your AI sessions", f'<h1>Your AI sessions</h1><p class="meta">{esc(note)}</p>'
                                       f'<div class="apps">{body}</div>'
                                       f'<p class="foot">Made by <a href="{HOME_URL}">Pahest</a> {__version__}</p>', "")
@@ -239,32 +238,25 @@ def index_page(counts: Dict[str, dict], note: str) -> str:
 
 # ── everything ────────────────────────────────────────────────────────────────
 
-def plan(places: apps.Places, out: Path, previous: Optional[Path] = None) -> List[Job]:
+def plan(places: apps.Places, out: Path, reuse: Optional[Path] = None) -> List[Job]:
     found = apps.find_sessions(places)
-    titles = apps.codex_titles(places)
-    page = {(f.agent, f.id): f"pages/{f.agent}/{_safe(f.id)}.html" for f in found}
+    page = {(f.app, f.id): f"pages/{f.app}/{_safe(f.id)}.html" for f in found}
     children: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
-    calls: Dict[Tuple[str, str], Dict[str, str]] = {}
+    calls: Dict[Tuple[str, str], Dict[str, str]] = {}      # for a session and all its subagents
     for f in found:
-        if f.parent and (f.agent, f.parent) in page:
-            label = f.label + (f", {when(f.when)}" if f.when else "")
-            children.setdefault((f.agent, f.parent), []).append((page[(f.agent, f.id)], label))
+        if f.parent and (f.app, f.parent) in page:
+            label = f.title + (f", {when(f.when)}" if f.when else "")
+            children.setdefault((f.app, f.parent), []).append((page[(f.app, f.id)], label))
             if f.call:
-                calls.setdefault((f.agent, f.parent), {})[f.call] = page[(f.agent, f.id)]
-    jobs = []
-    for f in found:
-        key = (f.agent, f.id)
-        has_parent = (f.agent, f.parent) in page
-        title = titles.get(f.id, "") if f.agent == "codex" else ""
-        jobs.append(Job(f.agent, str(f.path), page[key], _link(out / page[key], f.path, out),
-                        title=title or (f.label if has_parent else ""),
-                        parent=page[(f.agent, f.parent)] if has_parent else "",
-                        children=children.get(key, []), calls=calls.get((f.agent, f.parent or f.id), {}),
-                        previous=str(previous or "")))
-    return jobs
+                calls.setdefault((f.app, f.parent), {})[f.call] = page[(f.app, f.id)]
+    return [Job(f.app, str(f.path), page[(f.app, f.id)], _link(out / page[(f.app, f.id)], f.path, out), title=f.title,
+                parent=page.get((f.app, f.parent), "") if f.parent else "",
+                children=children.get((f.app, f.id), []), calls=calls.get((f.app, f.parent or f.id), {}),
+                out=str(out), reuse=str(reuse or ""))
+            for f in found]
 
 
-def _size(job: Job) -> int:
+def _file_size(job: Job) -> int:
     try:
         return os.path.getsize(job.path)
     except OSError:
@@ -272,38 +264,34 @@ def _size(job: Job) -> int:
 
 
 def build(out: Path, places: apps.Places, note: str, progress: Optional[Callable[[int, int], None]] = None,
-          workers: Optional[int] = None, previous: Optional[Path] = None) -> Dict[str, dict]:
-    """Make every page in `out`. Returns, for each app with sessions: the number of sessions, the newest
-    message, and the sessions that could not be read in full. `previous`: the previous backup, whose
-    pages and pictures are reused (as clones) where they are the same."""
-    jobs = sorted(plan(places, out, previous), key=_size, reverse=True)   # the largest first: workers end together
+          reuse: Optional[Path] = None, workers: Optional[int] = None) -> Dict[str, dict]:
+    """Make every page in `out`. `reuse`: the previous backup, whose files are cloned where they are the same.
+    Returns, for each app with sessions: the number of sessions, the newest message, and the number of
+    sessions that could not be read in full."""
+    jobs = sorted(plan(places, out, reuse), key=_file_size, reverse=True)  # the largest first: workers end together
     workers = workers or min(8, os.cpu_count() or 1)
     results: List[dict] = []
     tick = progress or (lambda done, total: None)
     if workers > 1 and len(jobs) > 20:
         with ProcessPoolExecutor(workers) as pool:
-            futures = [pool.submit(render, j, str(out)) for j in jobs]
+            futures = [pool.submit(render, j) for j in jobs]
             for fut in as_completed(futures):
                 results.append(fut.result())
                 tick(len(results), len(jobs))
     else:
         for j in jobs:
-            results.append(render(j, str(out)))
+            results.append(render(j))
             tick(len(results), len(jobs))
+    (out / "assets").mkdir(parents=True, exist_ok=True)
     for name in ("style.css", "pahest.js"):
-        (out / "assets").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ASSETS / name, out / "assets" / name)
     counts: Dict[str, dict] = {}
-    for agent in apps.AGENTS:
-        mine = [r for r in results if r["agent"] == agent]
-        rows = [r for r in mine if r["listed"] and not r["empty"]]
-        if not rows:
-            continue
-        live = apps.on_this_computer()          # where the app keeps the sessions (a backup copied them from there)
-        root = {"claude-code": live.claude, "codex": live.codex, "claude-desktop": live.desktop}[agent]
-        _write(out / f"{agent}.html", list_page(agent, rows, str(root)))
-        counts[agent] = {"sessions": len(rows), "last": max(r["ended"] or r["started"] for r in rows),
-                         "errors": sum(1 for r in mine if r["error"])}
+    for app in apps.NAMES:
+        mine = [r for r in results if r["app"] == app]
+        rows = [r for r in mine if r["listed"]]
+        if rows:
+            _write(out / f"{app}.html", list_page(app, rows))
+            counts[app] = {"sessions": len(rows), "last": max(r["ended"] or r["started"] for r in rows),
+                           "errors": sum(1 for r in mine if r["error"])}
     _write(out / "index.html", index_page(counts, note))
     return counts
-

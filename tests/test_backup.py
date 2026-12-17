@@ -9,9 +9,10 @@ from pahest import apps, backup
 class BackupTest(HomeTest):
     def make(self, root=None, stamp="2026-10-26-10-00-00"):
         root = root or self.tmp / "backups"
+        previous = (backup.backups(root) or [None])[-1]
         work = root / stamp
         work.mkdir(parents=True)
-        return work, backup.make(root, work)
+        return work, backup.make(root, work, previous)
 
     def test_copies_the_sessions_and_their_files(self):
         work, stats = self.make()
@@ -22,8 +23,9 @@ class BackupTest(HomeTest):
                     ".codex/sessions/2026/10/25/rollout-2026-10-25T09-00-00-c1.jsonl", ".codex/session_index.jsonl",
                     ".codex/config.toml", f"{apps.DESKTOP}/claude_desktop_config.json"):
             self.assertTrue((files / rel).is_file(), rel)
-        self.assertEqual(stats["Claude Code"].files, 7)
-        self.assertEqual(stats["kept"].files, 0)
+        copied, kept = stats
+        self.assertEqual(copied["claude-code"].files, 7)
+        self.assertEqual(kept.files, 0)
 
     def test_never_copies_logins_or_caches(self):
         work, _ = self.make()
@@ -43,7 +45,7 @@ class BackupTest(HomeTest):
         gone.unlink()
         work, stats = self.make(root, "2026-10-27-10-00-00")
         self.assertTrue((work / "files/.claude/projects/-Users-you-projects-demo/s1.jsonl").is_file())
-        self.assertEqual(stats["kept"].files, 1)
+        self.assertEqual(stats[1].files, 1)
 
     def test_follows_links_but_not_loops(self):
         skills = self.tmp / "elsewhere" / "skills"

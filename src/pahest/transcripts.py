@@ -26,7 +26,8 @@ class Item:
     kind: str                       # you | ai | think | tool | note | summary | compacted
     text: str = ""                  # ai and summary: Markdown; tool: a short description; others: plain text
     when: Optional[datetime] = None
-    who: str = ""                   # you: who sent it, if not you; tool: its name; note: a label
+    who: str = ""                   # you: who sent it, if not you; note: a label
+    name: str = ""                  # tool: its name
     input: str = ""                 # tool: the call
     output: Optional[str] = None    # tool: the result (None: no result was saved)
     error: bool = False             # tool: the result is an error
@@ -43,7 +44,7 @@ class Session:
     folder: str = ""                # the working folder
     branch: str = ""                # the git branch
     model: str = ""
-    where: str = ""                 # Desktop app | VS Code | Automation ("" for the terminal)
+    where: str = ""                 # Desktop app | Code editor | Automation ("" for the terminal)
     prompts: int = 0                # messages you wrote
     first: str = ""                 # your first message
 
@@ -214,7 +215,7 @@ def claude_where(entrypoint) -> str:
     e = str(entrypoint or "").lower()
     if "desktop" in e:
         return "Desktop app"
-    if "vscode" in e or "jetbrains" in e or "ide" in e:
+    if "vscode" in e or "jetbrains" in e:
         return "Code editor"
     if e.startswith("sdk") or "action" in e:
         return "Automation"
@@ -228,6 +229,8 @@ def _claude_sender(o: dict, text: str) -> str:
         return CLAUDE_SENDERS.get(kind, "Claude Code")
     if text.lstrip().startswith("<task-notification>"):
         return CLAUDE_SENDERS["task-notification"]
+    if text.lstrip().startswith("<fork-boilerplate>"):
+        return "Claude Code"
     return ""
 
 
@@ -270,6 +273,8 @@ def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: set) 
             return
     if not text and not files:
         return
+    if re.fullmatch(r"\[Request interrupted by user[^\]]*\]", text):
+        text = "(You stopped this turn.)"
     if text in queued:              # already shown when it was sent, while Claude was working
         queued.discard(text)
         return
@@ -329,7 +334,7 @@ def read_claude(path: Path) -> Session:
                     s.items.append(Item("think", str(b["thinking"]).strip(), when))
                 elif k == "tool_use":
                     inp = b.get("input")
-                    item = Item("tool", describe(inp), when, who=str(b.get("name") or "tool"), input=fields(inp),
+                    item = Item("tool", describe(inp), when, name=str(b.get("name") or "tool"), input=fields(inp),
                                 call=str(b.get("id") or ""))
                     calls[item.call] = item
                     s.items.append(item)
@@ -390,8 +395,17 @@ def codex_helper(meta: dict) -> str:
     return ""
 
 
+_REQUEST = re.compile(r"^## My request(?: for Codex)?:[ \t]*$", re.M)
+_ATTACHED = re.compile(r"^# Files mentioned by the user:\s*$(.*?)(?=^# |\Z)", re.M | re.S)
+
+
 def _codex_text(text: str) -> Optional[str]:
     """What to show of one part of a user message; None for context that Codex added."""
+    request = _REQUEST.search(text)
+    if request:                     # Codex put context (files, browser tabs, a chat) above your words
+        files = re.findall(r"^## (.+?):", "".join(_ATTACHED.findall(text[:request.start()])), re.M)
+        mine = text[request.end():].strip()
+        return (f"(Files: {', '.join(files)})\n\n" if files else "") + mine
     if text.lstrip().startswith(CODEX_CONTEXT_STARTS):
         return None
     m = _WRAPPED.match(text)
@@ -504,7 +518,7 @@ def read_codex(path: Path) -> Session:
                     raw = json.loads(raw)
                 except ValueError:
                     pass
-            item = Item("tool", describe(raw), when, who=name, input=fields(raw), call=str(p.get("call_id") or ""))
+            item = Item("tool", describe(raw), when, name=name, input=fields(raw), call=str(p.get("call_id") or ""))
             if kind == "web_search_call":
                 item.output = ""
             calls[item.call] = item
