@@ -1,0 +1,107 @@
+import shutil
+import subprocess
+import unittest
+
+from helpers import PNG, HomeTest, jsonl, cc, CODEX_SESSION
+
+from pahest.transcripts import parse_time, read_claude, read_codex
+
+
+class ClaudeCodeTest(HomeTest):
+    def read(self):
+        return read_claude(self.home / ".claude/projects/-Users-you-projects-demo/s1.jsonl")
+
+    def test_messages_in_order(self):
+        s = self.read()
+        kinds = [(i.kind, i.who) for i in s.items]
+        self.assertEqual(kinds, [
+            ("you", ""), ("think", ""), ("tool", "Bash"), ("tool", "Agent"), ("ai", ""), ("you", ""), ("you", ""),
+            ("you", ""), ("note", "Command output"), ("compacted", ""), ("summary", "")])
+
+    def test_your_text_without_reminders(self):
+        first = self.read().items[0]
+        self.assertEqual(first.text, "Fix the <b>login</b> page")
+
+    def test_tool_result_joins_its_call(self):
+        bash = self.read().items[2]
+        self.assertEqual(bash.text, "cat login.html")
+        self.assertIn("command: cat login.html", bash.input)
+        self.assertEqual(bash.output, "<html>old page</html>")
+        self.assertEqual(bash.call, "t1")
+
+    def test_queued_message_is_shown_once(self):
+        texts = [i.text for i in self.read().items if i.kind == "you"]
+        self.assertEqual(texts.count("Also add a test"), 1)
+
+    def test_picture_and_commands(self):
+        s = self.read()
+        pic = [i for i in s.items if i.files][0]
+        self.assertEqual(pic.files, [(PNG, "png")])
+        self.assertIn("/model opus", [i.text for i in s.items])
+        self.assertEqual([i.text for i in s.items if i.kind == "note"], ["Set model to opus"])
+
+    def test_facts(self):
+        s = self.read()
+        self.assertEqual(s.title, "Fix the login page")
+        self.assertEqual((s.folder, s.branch, s.model), ("/Users/you/projects/demo", "main", "claude-opus-5-5"))
+        self.assertEqual(s.prompts, 4)        # typed: the request, the queued one, the picture, /model
+        self.assertEqual(s.started, parse_time("2026-10-24T10:00:00Z"))
+        self.assertEqual(s.ended, parse_time("2026-10-24T10:09:00Z"))
+
+    def test_sender_that_is_not_you(self):
+        f = jsonl(self.tmp / "t.jsonl", [cc("user", 0, origin={"kind": "task-notification"},
+                                             message={"role": "user", "content": "<task-notification>done</task-notification>"})])
+        s = read_claude(f)
+        self.assertEqual((s.items[0].who, s.prompts), ("Background task", 0))
+
+    def test_broken_last_line_is_skipped(self):
+        f = self.tmp / "t.jsonl"
+        jsonl(f, [cc("user", 0, message={"role": "user", "content": "hello"})])
+        with open(f, "a") as fh:
+            fh.write('{"type": "assistant", "mess')
+        self.assertEqual([i.text for i in read_claude(f).items], ["hello"])
+
+
+class CodexTest(HomeTest):
+    def read(self):
+        return read_codex(self.home / ".codex/sessions/2026/10/25/rollout-2026-10-25T09-00-00-c1.jsonl")
+
+    def test_messages_in_order(self):
+        s = self.read()
+        self.assertEqual([i.kind for i in s.items], ["you", "think", "tool", "tool", "ai", "compacted", "summary"])
+
+    def test_context_codex_added_is_not_yours(self):
+        you = self.read().items[0]
+        self.assertEqual(you.text, "Add a health check")
+        self.assertEqual(you.files, [(PNG, "png")])
+
+    def test_tools(self):
+        s = self.read()
+        cmd, patch = s.items[2], s.items[3]
+        self.assertEqual((cmd.who, cmd.text, cmd.output), ("exec_command", "ls src", "main.py\n"))
+        self.assertEqual((patch.who, patch.output), ("apply_patch", "Patch applied"))
+        self.assertIn("+def health(): pass", patch.input)
+
+    def test_facts(self):
+        s = self.read()
+        self.assertEqual((s.title, s.folder, s.branch, s.model, s.where),
+                         ("Add a health check", "/Users/you/projects/api", "dev", "gpt-6", "Desktop app"))
+
+    @unittest.skipUnless(shutil.which("zstd"), "needs the zstd program")
+    def test_compressed_session(self):
+        plain = self.tmp / "rollout-x.jsonl"
+        jsonl(plain, CODEX_SESSION)
+        subprocess.run(["zstd", "-q", str(plain), "-o", str(plain) + ".zst"], check=True)
+        self.assertEqual(read_codex(plain.with_name(plain.name + ".zst")).title, "Add a health check")
+
+
+class TimeTest(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(parse_time("2026-10-24T10:00:00.123456789Z").isoformat(), "2026-10-24T10:00:00+00:00")
+        self.assertEqual(parse_time("2026-10-24T10:00:00+02:00").isoformat(), "2026-10-24T10:00:00+02:00")
+        self.assertIsNone(parse_time("yesterday"))
+        self.assertIsNone(parse_time(12))
+
+
+if __name__ == "__main__":
+    unittest.main()

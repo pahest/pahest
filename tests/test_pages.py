@@ -1,0 +1,92 @@
+import re
+import unittest
+
+from helpers import HomeTest, jsonl, cc
+
+from pahest import apps, pages
+
+
+class PagesTest(HomeTest):
+    def build(self, **kw):
+        self.out = self.tmp / "out"
+        self.counts = pages.build(self.out, apps.on_this_computer(), "A note", **kw)
+        return self.counts
+
+    def page(self, rel: str) -> str:
+        return (self.out / rel).read_text()
+
+    def test_start_page_has_one_card_per_app(self):
+        counts = self.build()
+        self.assertEqual({k: v["sessions"] for k, v in counts.items()}, {"claude-code": 1, "codex": 1})
+        index = self.page("index.html")
+        self.assertIn('href="claude-code.html"', index)
+        self.assertIn('href="codex.html"', index)
+        self.assertNotIn("claude-desktop.html", index)        # no sessions there
+        self.assertIn("A note", index)
+        self.assertTrue((self.out / "assets" / "style.css").is_file())
+
+    def test_list_of_an_app(self):
+        self.build()
+        cc_list = self.page("claude-code.html")
+        self.assertIn("Fix the login page", cc_list)
+        self.assertIn("/Users/you/projects/demo · 4 messages", cc_list)
+        self.assertIn("1 session · from ~/.claude", cc_list)
+        self.assertNotIn("Untitled", cc_list)                 # s2 holds only /clear
+        self.assertNotIn("Check tests", cc_list)              # a subagent: linked from its session instead
+        codex_list = self.page("codex.html")
+        self.assertIn("Health check", codex_list)             # the name from session_index.jsonl
+        self.assertIn("Desktop app", codex_list)
+        self.assertNotIn("Judge this action", codex_list)     # an automatic review: linked from its session
+
+    def test_session_page(self):
+        self.build()
+        p = self.page("pages/claude-code/s1.html")
+        self.assertIn("Fix the &lt;b&gt;login&lt;/b&gt; page", p)    # your text, escaped
+        self.assertNotIn("secret note", p)
+        self.assertNotIn("a note from the app", p)
+        self.assertIn("<summary><b>Bash</b> cat login.html</summary>", p)
+        self.assertIn("&lt;html&gt;old page&lt;/html&gt;", p)
+        self.assertIn("<strong>fixed</strong>", p)
+        self.assertIn('href="../../pages/claude-code/s1-agent-a1.html">Open this subagent', p)
+        self.assertIn("Sessions this one started (1)", p)
+        self.assertIn("The conversation was compacted here", p)
+        pic = re.search(r'<img src="\.\./files/([0-9a-f]{20}\.png)"', p).group(1)
+        self.assertTrue((self.out / "pages" / "files" / pic).is_file())
+        raw = re.search(r'Transcript file: <a href="([^"]+)"', p).group(1)
+        self.assertTrue(raw.startswith("file:///") and raw.endswith("/s1.jsonl"))
+
+    def test_subagent_and_review_pages(self):
+        self.build()
+        sub = self.page("pages/claude-code/s1-agent-a1.html")
+        self.assertIn("<h1>Check tests</h1>", sub)
+        self.assertIn('href="../../pages/claude-code/s1.html">Open the session that started it', sub)
+        parent = self.page("pages/codex/c1.html")
+        self.assertIn("Automatic review, 25 Oct 2026, 13:05", parent)
+        self.assertIn("Low risk", self.page("pages/codex/c2.html"))
+
+    def test_link_to_the_transcript_inside_the_folder_is_relative(self):
+        out = self.tmp / "backup"
+        files = out / "files"
+        jsonl(files / ".claude/projects/p/x.jsonl", [cc("user", 0, message={"role": "user", "content": "hi"})])
+        pages.build(out, apps.in_backup(files), "")
+        p = (out / "pages/claude-code/x.html").read_text()
+        self.assertIn('<a href="../../files/.claude/projects/p/x.jsonl">', p)
+
+    def test_unreadable_session_still_gets_a_page(self):
+        bad = self.home / ".claude/projects/p/bad.jsonl"
+        bad.parent.mkdir(parents=True)
+        bad.write_bytes(b"\xff\xfe not json\n")
+        self.build()
+        self.assertTrue((self.out / "pages/claude-code/bad.html").is_file())
+
+    def test_many_sessions_in_parallel(self):
+        for n in range(30):
+            jsonl(self.home / f".claude/projects/p/m{n}.jsonl",
+                  [cc("user", n, message={"role": "user", "content": f"message {n}"})])
+        counts = self.build(workers=2)
+        self.assertEqual(counts["claude-code"]["sessions"], 31)
+        self.assertIn("message 29", self.page("claude-code.html"))
+
+
+if __name__ == "__main__":
+    unittest.main()

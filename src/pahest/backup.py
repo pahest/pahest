@@ -1,0 +1,165 @@
+"""Copying files: into a backup, and from a backup into a folder (restore).
+
+On an APFS disk (every Mac) a copy is made as a clone: it is complete and independent, but it shares
+disk space with the original until one of them changes. So a backup of 10 GB of sessions takes almost
+no extra space while the apps still have the same files.
+"""
+from __future__ import annotations
+
+import ctypes
+import errno
+import os
+import re
+import shutil
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+from . import apps
+
+STAMP = re.compile(r"^\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d$")
+SKIP = {".DS_Store", "node_modules", "__pycache__", ".venv"}
+
+
+@dataclass
+class Stats:
+    files: int = 0
+    bytes: int = 0
+    new_space: int = 0              # bytes written in full (not as clones)
+    problems: List[str] = field(default_factory=list)
+
+    def add(self, other: "Stats") -> None:
+        self.files += other.files
+        self.bytes += other.bytes
+        self.new_space += other.new_space
+        self.problems += other.problems
+
+
+_clonefile = None
+
+
+def _clone(src: Path, dst: Path) -> bool:
+    """An APFS clone of a file (macOS). False where clones are not possible."""
+    global _clonefile
+    if _clonefile is None:
+        _clonefile = False
+        if sys.platform == "darwin":
+            try:
+                fn = ctypes.CDLL(None, use_errno=True).clonefile
+                fn.argtypes, fn.restype = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int
+                _clonefile = fn
+            except (OSError, AttributeError):
+                pass
+    if not _clonefile:
+        return False
+    if _clonefile(os.fsencode(str(src)), os.fsencode(str(dst)), 0) == 0:
+        return True
+    e = ctypes.get_errno()
+    if e in (errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS):
+        return False
+    raise OSError(e, os.strerror(e), str(src))
+
+
+def copy_file(src: Path, dst: Path, stats: Stats) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    size = src.stat().st_size
+    if not _clone(src, dst):
+        shutil.copy2(src, dst)
+        stats.new_space += size
+    stats.files += 1
+    stats.bytes += size
+
+
+def copy_tree(src: Path, dst: Path, stats: Stats, avoid: Optional[Path] = None) -> None:
+    """Copy a file, or a folder with everything in it. Links are followed (some people link their
+    skills or settings from elsewhere), but never in a loop and never into `avoid` (the backups)."""
+    if not src.exists():
+        return
+    if src.is_file():
+        _copy_one(src, dst, stats)
+        return
+    seen = set()
+    for folder, dirs, names in os.walk(src, followlinks=True):
+        real = os.path.realpath(folder)
+        st = os.stat(folder)
+        if (st.st_dev, st.st_ino) in seen or (avoid and (real + os.sep).startswith(str(avoid) + os.sep)):
+            dirs[:] = []
+            continue
+        seen.add((st.st_dev, st.st_ino))
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
+        rel = os.path.relpath(folder, src)
+        for name in sorted(names):
+            if name not in SKIP:
+                _copy_one(Path(folder, name), dst / rel / name, stats)
+
+
+def _copy_one(src: Path, dst: Path, stats: Stats) -> None:
+    try:
+        if src.is_file():
+            copy_file(src, dst, stats)
+    except FileNotFoundError:
+        pass                        # the app deleted it while it was copied
+    except OSError as e:
+        stats.problems.append(f"{src}: {e.strerror or e}")
+
+
+# ── backups ───────────────────────────────────────────────────────────────────
+
+def backups(root: Path) -> List[Path]:
+    """The finished backups in a folder, oldest first."""
+    if not root.is_dir():
+        return []
+    return sorted(d for d in root.iterdir() if STAMP.match(d.name) and (d / "files").is_dir())
+
+
+def inside_apps(folder: Path) -> Optional[Path]:
+    """The app folder that `folder` is in, if it is in one: no backup may go there."""
+    real = os.path.realpath(folder)
+    p = apps.on_this_computer()
+    for app in (p.claude, p.codex, p.desktop):
+        a = os.path.realpath(app)
+        if real == a or real.startswith(a + os.sep):
+            return app
+    return None
+
+
+def make(root: Path, work: Path, progress=None) -> dict:
+    """Copy the apps' files into work/files. Files that the apps deleted since the previous backup in `root`
+    are kept: they are copied from there. Returns {app: Stats} and "kept": Stats."""
+    src, dst = apps.on_this_computer(), apps.in_backup(work / "files")
+    previous = [b for b in backups(root) if b.resolve() != work.resolve()]
+    out = {}
+    for app, a, b in apps.copied(src, dst):
+        if progress:
+            progress(app)
+        copy_tree(a, b, out.setdefault(app, Stats()), avoid=root.resolve())
+    kept = Stats()
+    if previous:
+        old = previous[-1] / "files"
+        for folder, _dirs, names in os.walk(old):
+            for name in names:
+                rel = Path(folder, name).relative_to(old)
+                if not (work / "files" / rel).exists():
+                    _copy_one(Path(folder, name), work / "files" / rel, kept)
+    out["kept"] = kept
+    return out
+
+
+def readme(folder: Path, stamp: str, version: str) -> None:
+    made = datetime.strptime(stamp, "%Y-%m-%d-%H-%M-%S")
+    (folder / "README.txt").write_text(
+        f"A backup of your AI sessions, made by Pahest {version} on {made:%d %B %Y at %H:%M}.\n\n"
+        "index.html  Open it in a browser to read your sessions.\n"
+        "files/      Exact copies of the apps' files, in the same folders as in your home folder:\n"
+        "            .claude and .claude.json (Claude Code), .codex (Codex),\n"
+        f"            {apps.DESKTOP} (the Claude desktop app).\n"
+        "pages/      The web pages.\n\n"
+        f"To copy the files into a folder:  pahest restore {stamp} FOLDER\n", encoding="utf-8")
+
+
+def restore(backup: Path, target: Path) -> Stats:
+    stats = Stats()
+    copy_tree(backup / "files", target, stats)
+    return stats

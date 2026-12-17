@@ -1,14 +1,4 @@
-"""Pahest (Armenian for "reserve"): full local backups of AI chat apps."""
+"""Pahest (Armenian for "reserve"): view and back up your sessions with AI coding apps, offline."""
 
-__version__ = "0.1.3"
-NAME = "Pahest"
-SLOGAN = "local backup for AI apps"
+__version__ = "0.2.0"
 HOME_URL = "https://github.com/pahest/pahest"
-ABOUT = "open source (MIT license). Pahest is Armenian for “reserve”."
-TOOL_NAMES = ("pahest", "revdoku-backup")     # backup.json "tool": the second is the name before the rename
-
-
-def tool_version(versions) -> str:
-    """The version of this tool recorded in a backup (also one made before the rename)."""
-    v = versions if isinstance(versions, dict) else {}
-    return str(v.get("pahest") or v.get("revdoku_backup") or "?")
