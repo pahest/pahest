@@ -68,16 +68,19 @@ class _Unzstd:
         prog = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
                                              if os.path.exists(p)), None)
         if not prog:
-            raise OSError("this session is compressed: install zstd to read it (brew install zstd)")
+            raise OSError("this session is compressed. To read it, install zstd (brew install zstd), "
+                          "or use Python 3.14 or later")
         self.proc = subprocess.Popen([prog, "-dcq", "--", str(path)], stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL)
 
     def __enter__(self):
         return self.proc.stdout
 
-    def __exit__(self, *exc):
+    def __exit__(self, kind, *_):
         self.proc.stdout.close()
-        self.proc.wait()
+        code = self.proc.wait()
+        if kind is None and code not in (0, -13):     # -13: the reader stopped early (SIGPIPE): no problem
+            raise OSError("the compressed file is damaged: only a part of it could be read")
 
 
 def open_transcript(path: Path):
@@ -112,6 +115,8 @@ def parse_time(v) -> Optional[datetime]:
     try:
         dt = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
     except ValueError:
+        return None
+    if not 1970 <= dt.year <= 2200:     # a broken time: dates near the year 9999 cannot even be shown
         return None
     tz = (m.group(2) or "Z").replace(":", "")
     if tz == "Z":
@@ -255,7 +260,7 @@ def _claude_blocks(content, files: list) -> List[str]:
     return texts
 
 
-def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: set) -> None:
+def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: List[str]) -> None:
     """A message in your place: what you typed, a slash command, a ! command, or one sent by the app."""
     text = _CAVEAT.sub("", _REMINDER.sub("", text)).strip()
     tags = {m.group(1): m.group(2).strip() for m in _TAG.finditer(text)}
@@ -275,16 +280,17 @@ def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: set) 
         return
     if re.fullmatch(r"\[Request interrupted by user[^\]]*\]", text):
         text = "(You stopped this turn.)"
-    if text in queued:              # already shown when it was sent, while Claude was working
-        queued.discard(text)
+    if text in queued:              # already shown when you sent it, while Claude was working
+        queued.remove(text)
         return
+    queued.clear()                  # a queued message comes before the next message that you type
     _add_you(s, Item("you", text, when, who=_claude_sender(o, text), files=files))
 
 
 def read_claude(path: Path) -> Session:
     s = Session()
     calls: Dict[str, Item] = {}
-    queued: set = set()
+    queued: List[str] = []
     ai_title = custom = summary = ""
     for o in records(path, CLAUDE_SKIP):
         t = o.get("type")
@@ -314,7 +320,7 @@ def read_claude(path: Path) -> Session:
                 files: list = []
                 text = "\n\n".join(_claude_blocks(a.get("prompt"), files)).strip()
                 if text or files:
-                    queued.add(text)
+                    queued.append(text)
                     sender = _claude_sender(a, text)
                     _add_you(s, Item("you", text, when, who=sender, files=files))
             continue
@@ -396,12 +402,14 @@ def codex_helper(meta: dict) -> str:
 
 
 _REQUEST = re.compile(r"^## My request(?: for Codex)?:[ \t]*$", re.M)
+_CONTEXT_HEADS = ("# Files mentioned by the user:", "# Files pasted by the user:", "# Applications mentioned by the user:",
+                  "# In app browser:", "# Chrome tabs:", "## Referenced ChatGPT conversation:", "<in-app-browser-context")
 _ATTACHED = re.compile(r"^# Files mentioned by the user:\s*$(.*?)(?=^# |\Z)", re.M | re.S)
 
 
 def _codex_text(text: str) -> Optional[str]:
     """What to show of one part of a user message; None for context that Codex added."""
-    request = _REQUEST.search(text)
+    request = _REQUEST.search(text) if text.lstrip().startswith(_CONTEXT_HEADS) else None
     if request:                     # Codex put context (files, browser tabs, a chat) above your words
         files = re.findall(r"^## (.+?):", "".join(_ATTACHED.findall(text[:request.start()])), re.M)
         mine = text[request.end():].strip()
@@ -452,7 +460,7 @@ def codex_meta(path: Path) -> dict:
             if o.get("type") != "session_meta" or not isinstance(p, dict):
                 return {}
             return dict(p, timestamp=p.get("timestamp") or o.get("timestamp"))
-    except OSError:
+    except Exception:  # noqa: BLE001 - a damaged file must not stop the others; its page says what is wrong
         pass
     return {}
 

@@ -81,7 +81,10 @@ def copy_tree(src: Path, dst: Path, stats: Stats, avoid: Optional[Path] = None) 
         _copy_one(src, dst, stats)
         return
     seen = set()
-    for folder, dirs, names in os.walk(src, followlinks=True):
+
+    def cannot_read(e: OSError) -> None:
+        stats.problems.append(f"{e.filename}: {e.strerror or e}")
+    for folder, dirs, names in os.walk(src, onerror=cannot_read, followlinks=True):
         real = os.path.realpath(folder)
         st = os.stat(folder)
         if (st.st_dev, st.st_ino) in seen or (avoid and (real + os.sep).startswith(str(avoid) + os.sep)):
@@ -114,13 +117,14 @@ def backups(root: Path) -> List[Path]:
     return sorted(d for d in root.iterdir() if STAMP.match(d.name) and (d / "files").is_dir())
 
 
-def inside_apps(folder: Path) -> Optional[Path]:
-    """The app folder that `folder` is in, if it is in one: no backup may go there."""
+def overlaps_apps(folder: Path) -> Optional[Path]:
+    """The app folder that `folder` is in, or that is in `folder`. Pahest never writes in the folders of the
+    apps, and a folder for backups must not hold them (the backup would then leave them out)."""
     real = os.path.realpath(folder)
     p = apps.on_this_computer()
     for app in (p.claude, p.codex, p.desktop):
         a = os.path.realpath(app)
-        if real == a or real.startswith(a + os.sep):
+        if real == a or real.startswith(a + os.sep) or a.startswith(real.rstrip(os.sep) + os.sep):
             return app
     return None
 
@@ -137,12 +141,20 @@ def make(root: Path, work: Path, previous: Optional[Path],
     kept = Stats()
     if previous:
         old = previous / "files"
+        moved = _codex_sessions(dst.codex)
         for folder, _dirs, names in os.walk(old):
             for name in names:
                 rel = Path(folder, name).relative_to(old)
-                if not (work / "files" / rel).exists():
+                if not (work / "files" / rel).exists() and name.split(".jsonl")[0] not in moved:
                     _copy_one(Path(folder, name), work / "files" / rel, kept)
     return copied, kept
+
+
+def _codex_sessions(codex: Path) -> set:
+    """The Codex sessions in a backup, by name. Codex moves old sessions to archived_sessions/ and compresses
+    them (.jsonl.zst): such a session is not deleted, so its old file is not kept."""
+    return {f.name.split(".jsonl")[0] for folder in ("sessions", "archived_sessions")
+            for f in (codex / folder).glob("**/rollout-*.jsonl*")}
 
 
 def readme(folder: Path, stamp: str, version: str) -> None:

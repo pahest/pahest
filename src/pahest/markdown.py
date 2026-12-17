@@ -82,7 +82,7 @@ def _list(items: List[list]) -> str:
     return "".join(out)
 
 
-def to_html(md: str) -> str:
+def to_html(md: str, depth: int = 0) -> str:
     lines = md.replace("\r\n", "\n").split("\n")
     out: List[str] = []
     i, n = 0, len(lines)
@@ -122,7 +122,9 @@ def to_html(md: str) -> str:
             while i < n and lines[i].lstrip().startswith(">"):
                 quote.append(re.sub(r"^\s*> ?", "", lines[i]))
                 i += 1
-            out.append(f"<blockquote>{to_html(chr(10).join(quote))}</blockquote>")
+            inner = "\n".join(quote)        # a quote in a quote, but not without end
+            inner = to_html(inner, depth + 1) if depth < 8 else f"<p>{esc(inner)}</p>"
+            out.append(f"<blockquote>{inner}</blockquote>")
             continue
         if "|" in line and i + 1 < n and _TABLE_LINE.match(lines[i + 1]) and "-" in lines[i + 1]:
             rows = [_cells(line)]

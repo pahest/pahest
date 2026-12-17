@@ -62,9 +62,32 @@ class BackupTest(HomeTest):
         (root / "notes").mkdir()
         self.assertEqual([b.name for b in backup.backups(root)], ["2026-10-26-10-00-00"])
 
-    def test_inside_apps(self):
-        self.assertEqual(backup.inside_apps(self.home / ".claude" / "backups"), self.home / ".claude")
-        self.assertIsNone(backup.inside_apps(self.home / "pahest-backups"))
+    def test_overlaps_apps(self):
+        self.assertEqual(backup.overlaps_apps(self.home / ".claude" / "backups"), self.home / ".claude")
+        self.assertEqual(backup.overlaps_apps(self.home), self.home / ".claude")
+        self.assertIsNone(backup.overlaps_apps(self.home / "pahest-backups"))
+
+    def test_moved_codex_sessions_are_not_kept_twice(self):
+        root = self.tmp / "backups"
+        self.make(root, "2026-10-26-10-00-00")
+        old = self.home / ".codex/sessions/2026/10/25/rollout-2026-10-25T09-00-00-c1.jsonl"
+        archived = self.home / ".codex/archived_sessions/rollout-2026-10-25T09-00-00-c1.jsonl"
+        archived.parent.mkdir(parents=True)
+        old.rename(archived)
+        work, (_, kept) = self.make(root, "2026-10-27-10-00-00")
+        self.assertEqual(kept.files, 0)
+        self.assertFalse((work / "files/.codex/sessions/2026/10/25/rollout-2026-10-25T09-00-00-c1.jsonl").exists())
+
+    def test_tells_about_folders_it_cannot_read(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can read every folder")
+        locked = self.home / ".claude/projects/-Users-you-projects-demo"
+        locked.chmod(0)
+        try:
+            _, (copied, _) = self.make()
+        finally:
+            locked.chmod(0o755)
+        self.assertTrue(any("-Users-you-projects-demo" in p for p in copied["claude-code"].problems))
 
     def test_restore(self):
         work, _ = self.make()

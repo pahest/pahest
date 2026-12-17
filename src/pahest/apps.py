@@ -108,13 +108,24 @@ def _codex_sessions(codex: Path) -> List[Found]:
                 except OSError:
                     continue
     titles = _codex_titles(codex)
+    metas = {key: codex_meta(f) for key, f in newest.items()}
+    largest: Dict[str, Tuple[int, str]] = {}      # session id -> its largest file: Codex can write two with one id
+    for key, f in newest.items():
+        sid = str(metas[key].get("id") or "")
+        try:
+            size = f.stat().st_size
+        except OSError:
+            size = 0
+        if sid and (sid not in largest or size > largest[sid][0]):
+            largest[sid] = (size, key)
     out = []
     for key, f in sorted(newest.items()):
-        meta = codex_meta(f)
-        sid = str(meta.get("id") or key[-36:])
+        meta = metas[key]
+        sid = str(meta.get("id") or "")
         helper = codex_helper(meta)
-        out.append(Found("codex", f, sid, parent=str(meta.get("parent_thread_id") or "") if helper else "",
-                         title=titles.get(sid) or helper.capitalize(), when=parse_time(meta.get("timestamp"))))
+        parent = largest.get(str(meta.get("parent_thread_id") or ""), (0, ""))[1] if helper else ""
+        out.append(Found("codex", f, key, parent=parent, title=titles.get(sid) or helper.capitalize(),
+                         when=parse_time(meta.get("timestamp"))))
     return out
 
 

@@ -68,7 +68,7 @@ The folder then has the same layout as your home folder: `.claude` is Claude Cod
 - **Only what is on your computer.** Chats on claude.ai and chatgpt.com are on the companies' servers. Use each app's own export: *Settings → Privacy → Export data* (Claude) and *Settings → Data controls → Export data* (ChatGPT).
 - **Some thinking cannot be read.** The apps keep part of the AI's thinking encrypted. The pages do not show it.
 - **It never copies your logins** (`.credentials.json`, `auth.json`), caches or logs.
-- It is made for macOS. It also works on Linux. It needs Python 3.9 or later, and nothing else.
+- It is made for macOS. It also works on Linux. It needs Python 3.9 or later. Codex compresses its older sessions: with a Python older than 3.14, Pahest reads them with the `zstd` program (`brew install zstd`). Homebrew installs Pahest with a new Python, so this applies only without Homebrew.
 - It is not made by, or connected to, Anthropic or OpenAI. It is open source ([MIT license](LICENSE)).
 
 ## More

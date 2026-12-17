@@ -1,5 +1,7 @@
 import re
+import sys
 import unittest
+from unittest import mock
 
 from helpers import HomeTest, jsonl, cc
 
@@ -60,9 +62,9 @@ class PagesTest(HomeTest):
         sub = self.page("pages/claude-code/s1-agent-a1.html")
         self.assertIn("<h1>Check tests</h1>", sub)
         self.assertIn('Started by <a href="../../pages/claude-code/s1.html">another session', sub)
-        parent = self.page("pages/codex/c1.html")
+        parent = self.page("pages/codex/rollout-2026-10-25T09-00-00-c1.html")
         self.assertIn("Automatic review, 25 Oct 2026, 13:05", parent)
-        self.assertIn("Low risk", self.page("pages/codex/c2.html"))
+        self.assertIn("Low risk", self.page("pages/codex/rollout-2026-10-25T09-05-00-c2.html"))
 
     def test_link_to_the_transcript_inside_the_folder_is_relative(self):
         out = self.tmp / "backup"
@@ -78,6 +80,34 @@ class PagesTest(HomeTest):
         bad.write_bytes(b"\xff\xfe not json\n")
         self.build()
         self.assertTrue((self.out / "pages/claude-code/bad.html").is_file())
+
+    def test_a_session_that_cannot_be_read_stays_in_the_list(self):
+        bad = self.home / ".codex/sessions/2026/10/26/rollout-2026-10-26T09-00-00-c3.jsonl.zst"
+        bad.parent.mkdir(parents=True)
+        bad.write_bytes(b"(\xb5/\xfd not really zstd")
+        with mock.patch("shutil.which", return_value=None), mock.patch("os.path.exists", return_value=False), \
+                mock.patch.dict(sys.modules, {"compression": None}):
+            counts = self.build()
+        self.assertEqual(len(counts["codex"]["errors"]), 1)
+        self.assertIn("could not be read in full", self.page("codex.html"))
+        self.assertIn("install zstd", self.page("pages/codex/rollout-2026-10-26T09-00-00-c3.html"))
+
+    def test_a_page_that_cannot_be_made_does_not_stop_the_others(self):
+        jsonl(self.home / ".claude/projects/p/deep.jsonl", [
+            cc("user", 0, message={"role": "user", "content": "quote"}),
+            cc("assistant", 1, message={"role": "assistant", "content": [{"type": "text", "text": ">" * 3000 + " x"}]}),
+            cc("user", 2, timestamp="9999-12-31T23:59:59Z", message={"role": "user", "content": "far"})])
+        self.build()
+        self.assertIn("quote", self.page("pages/claude-code/deep.html"))
+
+    def test_two_codex_files_with_one_id_have_two_pages(self):
+        from helpers import cx
+        day = self.home / ".codex/sessions/2026/10/27"
+        jsonl(day / "rollout-2026-10-27T09-00-00-c1.jsonl", [cx("session_meta", 0, {"id": "c1", "cwd": "/x"})])
+        self.build()
+        self.assertIn("ls src", self.page("pages/codex/rollout-2026-10-25T09-00-00-c1.html"))
+        self.assertIn("no messages", self.page("pages/codex/rollout-2026-10-27T09-00-00-c1.html"))
+        self.assertEqual(self.page("codex.html").count("Health check"), 1)
 
     def test_many_sessions_in_parallel(self):
         for n in range(30):

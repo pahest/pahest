@@ -64,6 +64,14 @@ def _make_pages(out: Path, places: apps.Places, note: str, reuse: Optional[Path]
     return counts
 
 
+def _errors(counts: Dict[str, dict]) -> None:
+    errors = [e for c in counts.values() for e in c["errors"]]
+    if errors:
+        common = max(set(errors), key=errors.count)
+        print(f"  {pages.count(len(errors), 'session')} could not be read in full. Their pages say why"
+              + (f", for example: {common}." if errors.count(common) > 1 or len(errors) == 1 else "."))
+
+
 def _stop_on_signals() -> None:
     """Closing the Terminal window (SIGHUP) or `kill` (SIGTERM) end the run like Ctrl+C, so it cleans up."""
     def stop(*_):
@@ -102,6 +110,7 @@ def view() -> int:
             return 1
         for app, c in counts.items():
             print(f"  {apps.NAMES[app]:<25}{pages.count(c['sessions'], 'session'):>14}")
+        _errors(counts)
         url = (folder / "index.html").as_uri()
         webbrowser.open(url)
         print(f"\nOpened in your browser: {url}")
@@ -125,10 +134,10 @@ def _new_stamp(root: Path) -> str:
 
 def make_backup(target: str) -> int:
     root = Path(target).expanduser().resolve()
-    app = backup.inside_apps(root)
+    app = backup.overlaps_apps(root)
     if app:
-        print(f"Pahest cannot save backups in {_short(root)}: it is in {_short(app)}, where an app keeps its own "
-              f"files. Choose another folder, for example {DEFAULT_FOLDER}.")
+        print(f"Pahest cannot save backups in {_short(root)}: an app keeps its own files in {_short(app)}. "
+              f"Choose a folder only for backups, for example {DEFAULT_FOLDER}.")
         return 2
     t0 = time.time()
     work = root / f".in-progress-{os.getpid()}"     # the name has the process id: see _running()
@@ -166,9 +175,7 @@ def make_backup(target: str) -> int:
                       f"{pages.count(st.files, 'file'):>15}{_size(st.bytes):>11}")
         if kept.files:
             print(f"  Kept {kept.files:,} files that the apps deleted, from the previous backup.")
-        errors = sum(c["errors"] for c in counts.values())
-        if errors:
-            print(f"  {errors:,} sessions could not be read in full. Their pages say why.")
+        _errors(counts)
         if (root / stamp).exists():                     # another backup took this name while this one ran
             stamp = _new_stamp(root)
         backup.readme(work, stamp, __version__)
@@ -220,6 +227,11 @@ def restore(name: Optional[str], target: Optional[str]) -> int:
         print(f"Give the folder to copy into, for example:  pahest restore {name} ~/restored")
         return 2
     dest = Path(target).expanduser().resolve()
+    app = backup.overlaps_apps(dest)
+    if app:
+        print(f"Pahest does not write in {_short(app)}, where an app keeps its own files. Give a new folder "
+              "outside it, then copy the files that you need yourself.")
+        return 2
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         print(f"{_short(dest)} is not empty. Give a new or empty folder, so that nothing in it is replaced.")
         return 2

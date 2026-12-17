@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import urllib.parse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -161,8 +162,7 @@ def session_page(job: Job, s: Session, title: str, error: str) -> str:
     name = apps.NAMES[job.app]
     span = when(s.started)
     if s.ended and s.started and s.ended != s.started:
-        same_day = s.ended.astimezone().date() == s.started.astimezone().date()
-        span += " – " + when(s.ended, date=not same_day)
+        span += " – " + when(s.ended, date=when(s.ended).split(",")[0] != when(s.started).split(",")[0])
     facts = [span, short_path(s.folder), f"branch {s.branch}" if s.branch and s.branch != "HEAD" else "", s.model,
              s.where]
     head = [f'<nav><a href="../../index.html">Pahest</a> › <a href="../../{job.app}.html">{name}</a></nav>',
@@ -187,16 +187,29 @@ def _worth_listing(s: Session) -> bool:
     return any(i.kind in ("ai", "think", "tool") or (i.kind == "you" and not i.text.startswith("/")) for i in s.items)
 
 
+def _reason(e: Exception) -> str:
+    if isinstance(e, OSError):
+        return str(e.args[0] if len(e.args) == 1 else e.strerror or e)
+    return f"{type(e).__name__}: {e}"
+
+
 def render(job: Job) -> dict:
-    """Read one transcript and write its page. Runs in a worker process; returns what the lists need."""
+    """Read one transcript and write its page. Runs in a worker process; returns what the lists need.
+    A session that cannot be read, or whose page cannot be made, gets a page that says why."""
     path, error = Path(job.path), ""
     try:
         s = read_codex(path) if job.app == "codex" else read_claude(path)
     except Exception as e:  # noqa: BLE001 - one bad session must not stop the others
-        s, error = Session(), f"{type(e).__name__}: {e}"
+        s, error = Session(), _reason(e)
     title = job.title or s.title or ("Subagent" if job.parent else "Untitled session")
-    _save(job, job.page, session_page(job, s, title, error))
-    return {"app": job.app, "page": job.page, "title": title, "listed": not job.parent and _worth_listing(s),
+    try:
+        page = session_page(job, s, title, error)
+    except Exception as e:  # noqa: BLE001
+        error = f"the page could not be made: {_reason(e)}"
+        page = session_page(job, Session(), title, error)
+    _save(job, job.page, page)
+    listed = not job.parent and (bool(error) or _worth_listing(s))
+    return {"app": job.app, "page": job.page, "title": title, "listed": listed,
             "started": s.started.isoformat() if s.started else "", "ended": s.ended.isoformat() if s.ended else "",
             "prompts": s.prompts, "folder": s.folder, "where": s.where, "first": s.first[:300], "error": error}
 
@@ -240,20 +253,34 @@ def index_page(counts: Dict[str, dict], note: str) -> str:
 
 def plan(places: apps.Places, out: Path, reuse: Optional[Path] = None) -> List[Job]:
     found = apps.find_sessions(places)
-    page = {(f.app, f.id): f"pages/{f.app}/{_safe(f.id)}.html" for f in found}
+    pages: List[str] = []                               # the page of each session: each one has its own
+    by_id: Dict[Tuple[str, str], str] = {}
+    taken = set()
+    for f in found:
+        base = f"pages/{f.app}/{_safe(f.id)}"
+        page, n = f"{base}.html", 2
+        while page in taken:
+            page, n = f"{base}-{n}.html", n + 1
+        pages.append(page)
+        taken.add(page)
+        by_id.setdefault((f.app, f.id), page)
     children: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
     calls: Dict[Tuple[str, str], Dict[str, str]] = {}      # for a session and all its subagents
-    for f in found:
-        if f.parent and (f.app, f.parent) in page:
+    for f, page in zip(found, pages):
+        if f.parent and (f.app, f.parent) in by_id:
             label = f.title + (f", {when(f.when)}" if f.when else "")
-            children.setdefault((f.app, f.parent), []).append((page[(f.app, f.id)], label))
+            children.setdefault((f.app, f.parent), []).append((page, label))
             if f.call:
-                calls.setdefault((f.app, f.parent), {})[f.call] = page[(f.app, f.id)]
-    return [Job(f.app, str(f.path), page[(f.app, f.id)], _link(out / page[(f.app, f.id)], f.path, out), title=f.title,
-                parent=page.get((f.app, f.parent), "") if f.parent else "",
+                calls.setdefault((f.app, f.parent), {})[f.call] = page
+    return [Job(f.app, str(f.path), page, _link(out / page, f.path, out), title=f.title,
+                parent=by_id.get((f.app, f.parent), "") if f.parent else "",
                 children=children.get((f.app, f.id), []), calls=calls.get((f.app, f.parent or f.id), {}),
                 out=str(out), reuse=str(reuse or ""))
-            for f in found]
+            for f, page in zip(found, pages)]
+
+
+def _worker() -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)    # Ctrl+C goes to the main process, which stops the workers
 
 
 def _file_size(job: Job) -> int:
@@ -266,18 +293,27 @@ def _file_size(job: Job) -> int:
 def build(out: Path, places: apps.Places, note: str, progress: Optional[Callable[[int, int], None]] = None,
           reuse: Optional[Path] = None, workers: Optional[int] = None) -> Dict[str, dict]:
     """Make every page in `out`. `reuse`: the previous backup, whose files are cloned where they are the same.
-    Returns, for each app with sessions: the number of sessions, the newest message, and the number of
-    sessions that could not be read in full."""
+    Returns, for each app with sessions: the number of sessions, the newest message, and why sessions
+    could not be read in full."""
     jobs = sorted(plan(places, out, reuse), key=_file_size, reverse=True)  # the largest first: workers end together
     workers = workers or min(8, os.cpu_count() or 1)
     results: List[dict] = []
     tick = progress or (lambda done, total: None)
     if workers > 1 and len(jobs) > 20:
-        with ProcessPoolExecutor(workers) as pool:
+        pool = ProcessPoolExecutor(workers, initializer=_worker)
+        try:
             futures = [pool.submit(render, j) for j in jobs]
             for fut in as_completed(futures):
                 results.append(fut.result())
                 tick(len(results), len(jobs))
+        except BaseException:       # Ctrl+C: stop at once, but let the workers end the page they are on
+            stop = signal.signal(signal.SIGINT, signal.SIG_IGN)
+            try:
+                pool.shutdown(wait=True, cancel_futures=True)
+            finally:
+                signal.signal(signal.SIGINT, stop)
+            raise
+        pool.shutdown()
     else:
         for j in jobs:
             results.append(render(j))
@@ -292,6 +328,6 @@ def build(out: Path, places: apps.Places, note: str, progress: Optional[Callable
         if rows:
             _write(out / f"{app}.html", list_page(app, rows))
             counts[app] = {"sessions": len(rows), "last": max(r["ended"] or r["started"] for r in rows),
-                           "errors": sum(1 for r in mine if r["error"])}
+                           "errors": [r["error"] for r in mine if r["error"]]}
     _write(out / "index.html", index_page(counts, note))
     return counts

@@ -122,15 +122,25 @@ class BackupTest(HomeTest):
         root = self.tmp / "backups"
         run("backup", str(root))
         b = next(root.iterdir())
-        code, out = run("restore", str(b), str(self.home))
+        full = self.tmp / "full"
+        full.mkdir()
+        (full / "notes.txt").write_text("mine")
+        code, out = run("restore", str(b), str(full))
         self.assertEqual(code, 2)
         self.assertIn("not empty", out)
+        code, out = run("restore", str(b), str(self.home / ".codex" / "old"))
+        self.assertEqual(code, 2)
+        self.assertIn("Pahest does not write in ~/.codex", out)
+        self.assertFalse((self.home / ".codex" / "old").exists())
 
     def test_refuses_a_folder_of_the_apps(self):
         code, out = run("backup", str(self.home / ".codex" / "backups"))
         self.assertEqual(code, 2)
-        self.assertIn("where an app keeps its own files", out)
+        self.assertIn("an app keeps its own files", out)
         self.assertFalse((self.home / ".codex" / "backups").exists())
+        code, out = run("backup", str(self.home))
+        self.assertEqual(code, 2)
+        self.assertIn("Choose a folder only for backups", out)
 
     def test_nothing_to_back_up(self):
         import shutil
