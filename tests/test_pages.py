@@ -31,7 +31,7 @@ class PagesTest(HomeTest):
         self.build()
         cc_list = self.page("claude-code.html")
         self.assertIn("Fix the login page", cc_list)
-        self.assertIn("/Users/you/projects/demo · 4 prompts", cc_list)
+        self.assertIn('<div class="sub">/Users/you/projects/demo</div>', cc_list)
         self.assertIn("<p class=\"meta\">1 session</p>", cc_list)
         self.assertNotIn("Untitled", cc_list)                 # s2 holds only /clear
         self.assertNotIn("Check tests", cc_list)              # a subagent: linked from its session instead
@@ -54,8 +54,9 @@ class PagesTest(HomeTest):
         self.assertIn("The conversation was compacted here", p)
         pic = re.search(r'<img src="\.\./files/([0-9a-f]{20}\.png)"', p).group(1)
         self.assertTrue((self.out / "pages" / "files" / pic).is_file())
-        raw = re.search(r'Original file: <a href="([^"]+)"', p).group(1)
-        self.assertTrue(raw.startswith("file:///") and raw.endswith("/s1.jsonl"))
+        raw = re.search(r'The file of this session: <a href="([^"]+)">([^<]+)</a>', p)
+        self.assertTrue(raw.group(1).startswith("file:///") and raw.group(1).endswith("/s1.jsonl"))
+        self.assertEqual(raw.group(2), "~/.claude/projects/-Users-you-projects-demo/s1.jsonl")
 
     def test_subagent_and_review_pages(self):
         self.build()
@@ -80,6 +81,20 @@ class PagesTest(HomeTest):
         bad.write_bytes(b"\xff\xfe not json\n")
         self.build()
         self.assertTrue((self.out / "pages/claude-code/bad.html").is_file())
+
+    def test_search_uses_the_folder_as_shown(self):
+        jsonl(self.home / ".claude/projects/p/here.jsonl", [
+            cc("user", 0, cwd=str(self.home / "projects" / "garden"), message={"role": "user", "content": "plan"})])
+        self.build()
+        self.assertIn('data-s="plan ~/projects/garden plan"', self.page("claude-code.html"))
+
+    def test_expand_all_only_when_something_is_folded(self):
+        jsonl(self.home / ".claude/projects/p/talk.jsonl", [
+            cc("user", 0, message={"role": "user", "content": "hello"}),
+            cc("assistant", 1, message={"role": "assistant", "content": [{"type": "text", "text": "Hi!"}]})])
+        self.build()
+        self.assertNotIn("Expand all", self.page("pages/claude-code/talk.html"))
+        self.assertIn("Expand all", self.page("pages/claude-code/s1.html"))
 
     def test_a_session_that_cannot_be_read_stays_in_the_list(self):
         bad = self.home / ".codex/sessions/2026/10/26/rollout-2026-10-26T09-00-00-c3.jsonl.zst"

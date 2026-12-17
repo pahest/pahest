@@ -22,6 +22,7 @@ from .markdown import attr, esc
 from .transcripts import Session, parse_time, read_claude, read_codex
 
 ASSETS = Path(__file__).with_name("assets")
+TOP = "Your AI sessions"                # the start page
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Job:
     parent: str = ""                # the page of the session that started this one
     children: List[Tuple[str, str]] = field(default_factory=list)   # (page, label): sessions this one started
     calls: Dict[str, str] = field(default_factory=dict)             # tool call id -> page of the subagent it started
+    place: str = ""                 # where the transcript is (or was) in your home folder: ~/.claude/...
     out: str = ""                   # the top folder of the pages
     reuse: str = ""                 # the previous backup, if there is one: see _write()
 
@@ -55,6 +57,11 @@ def when(dt: Optional[datetime], date: bool = True) -> str:
 def short_path(path: str) -> str:
     home = str(Path.home())
     return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
+
+
+def _home(text: str) -> str:
+    """Paths in the home folder written short: ~/projects/app."""
+    return text.replace(str(Path.home()) + os.sep, "~" + os.sep)
 
 
 def count(n: int, word: str) -> str:
@@ -141,8 +148,9 @@ def conversation(job: Job, s: Session) -> str:
             err = ' <span class="err">error</span>' if it.error else ""
             res = "" if it.output is None else (f'<div class="label">Result</div><pre>{esc(it.output)}</pre>'
                                                 if it.output.strip() else '<div class="label">No output</div>')
-            html.append(f'<details class="tool"><summary><b>{esc(it.name)}</b> {esc(it.text)}{err}</summary>'
-                        f'<pre>{esc(it.input)}</pre>{res}{_files(it.files, job)}</details>')
+            call = f'<pre>{esc(it.input)}</pre>' if it.input.strip() else ""
+            html.append(f'<details class="tool"><summary><b>{esc(it.name)}</b> {esc(_home(it.text))}{err}</summary>'
+                        f'{call}{res}{_files(it.files, job)}</details>')
             if it.call in job.calls:
                 html.append(f'<a class="subagent" href="../../{job.calls[it.call]}">Open this subagent\'s session →</a>')
         elif it.kind == "note":
@@ -163,22 +171,21 @@ def session_page(job: Job, s: Session, title: str, error: str) -> str:
     span = when(s.started)
     if s.ended and s.started and s.ended != s.started:
         span += " – " + when(s.ended, date=when(s.ended).split(",")[0] != when(s.started).split(",")[0])
-    facts = [span, short_path(s.folder), f"branch {s.branch}" if s.branch and s.branch != "HEAD" else "", s.model,
-             s.where]
-    head = [f'<nav><a href="../../index.html">Pahest</a> › <a href="../../{job.app}.html">{name}</a></nav>',
-            f"<h1>{esc(title)}</h1>",
-            f'<p class="meta">{" · ".join(esc(x) for x in facts if x)}'
-            ' · <button type="button" id="expand">Expand all</button></p>']
+    body = conversation(job, s) or '<p class="meta">This session has no messages.</p>'
+    facts = " · ".join(esc(x) for x in (span, short_path(s.folder), s.where) if x)
+    if "<details" in body:
+        facts += ' · <button type="button" id="expand">Expand all</button>'
+    head = [f'<nav><a href="../../index.html">{TOP}</a> › <a href="../../{job.app}.html">{name}</a></nav>',
+            f'<h1>{esc(title)}</h1><p class="meta">{facts}</p>']
     if job.parent:
         head.append(f'<p class="meta">Started by <a href="../../{job.parent}">another session</a>.</p>')
     if error:
         head.append(f'<p class="problem">Pahest could not read all of this session: {esc(error)}</p>')
-    body = conversation(job, s) or '<p class="meta">This session has no messages.</p>'
     tail = ""
     if job.children:
         links = "".join(f'<li><a href="../../{p}">{esc(label)}</a></li>' for p, label in job.children)
         tail = f'<h2>Sessions this one started ({len(job.children)})</h2><ul class="children">{links}</ul>'
-    tail += f'<p class="foot">Original file: <a href="{attr(job.raw)}">{esc(Path(job.path).name)}</a></p>'
+    tail += f'<p class="foot">The file of this session: <a href="{attr(job.raw)}">{esc(job.place)}</a></p>'
     return layout(f"{title} · {name}", "\n".join(head) + f'\n<div class="conv">\n{body}\n</div>\n' + tail, "../../")
 
 
@@ -211,7 +218,7 @@ def render(job: Job) -> dict:
     listed = not job.parent and (bool(error) or _worth_listing(s))
     return {"app": job.app, "page": job.page, "title": title, "listed": listed,
             "started": s.started.isoformat() if s.started else "", "ended": s.ended.isoformat() if s.ended else "",
-            "prompts": s.prompts, "folder": s.folder, "where": s.where, "first": s.first[:300], "error": error}
+            "folder": s.folder, "where": s.where, "first": s.first[:300], "error": error}
 
 
 # ── the lists ─────────────────────────────────────────────────────────────────
@@ -221,17 +228,19 @@ def list_page(app: str, rows: List[dict]) -> str:
     groups: Dict[str, List[str]] = {}
     for r in rows:
         last = parse_time(r["ended"] or r["started"])
-        month = f"{last.astimezone():%B %Y}" if last else "No date"
-        sub = [short_path(r["folder"]), count(r["prompts"], "prompt"), r["where"] if app != "claude-desktop" else "",
-               "could not be read in full" if r["error"] else ""]
-        search = " ".join([r["title"], r["folder"], r["first"]]).lower()
+        local = last.astimezone() if last else None
+        month = f"{local:%B %Y}" if local else "No date"
+        folder = short_path(r["folder"])
+        sub = [folder, r["where"] if app != "claude-desktop" else "", "could not be read in full" if r["error"] else ""]
+        search = " ".join([r["title"], folder, r["first"]]).lower()
         groups.setdefault(month, []).append(
             f'<li data-s="{attr(search)}"><a href="{attr(r["page"])}"><span class="title">{esc(r["title"])}</span>'
-            f'<span class="t">{when(last)}</span></a><div class="sub">{esc(" · ".join(x for x in sub if x))}</div></li>')
+            f'<span class="t">{f"{local.day} {local:%b, %H:%M}" if local else ""}</span></a>'
+            f'<div class="sub">{esc(" · ".join(x for x in sub if x))}</div></li>')
     body = "".join(f'<section><h2>{esc(m)}</h2><ul class="list">{"".join(items)}</ul></section>'
                    for m, items in groups.items())
     name = apps.NAMES[app]
-    return layout(name, f'<nav><a href="index.html">Pahest</a> › {name}</nav><h1>{name}</h1>'
+    return layout(name, f'<nav><a href="index.html">{TOP}</a> › {name}</nav><h1>{name}</h1>'
                         f'<p class="meta">{count(len(rows), "session")}</p>'
                         '<input id="q" type="search" placeholder="Search titles, folders and first messages" autofocus>'
                         f'{body}<p id="none" class="meta" hidden>No session matches your search.</p>', "")
@@ -244,7 +253,7 @@ def index_page(counts: Dict[str, dict], note: str) -> str:
         cards.append(f'<a class="app" href="{app}.html"><b>{apps.NAMES[app]}</b>'
                      f'<span>{count(c["sessions"], "session")}</span><span class="t">Last: {esc(last)}</span></a>')
     body = "".join(cards) or f'<p>No sessions found. {esc(apps.WHERE)}</p>'
-    return layout("Your AI sessions", f'<h1>Your AI sessions</h1><p class="meta">{esc(note)}</p>'
+    return layout(TOP, f'<h1>{TOP}</h1><p class="meta">{esc(note)}</p>'
                                       f'<div class="apps">{body}</div>'
                                       f'<p class="foot">Made by <a href="{HOME_URL}">Pahest</a> {__version__}</p>', "")
 
@@ -272,7 +281,7 @@ def plan(places: apps.Places, out: Path, reuse: Optional[Path] = None) -> List[J
             children.setdefault((f.app, f.parent), []).append((page, label))
             if f.call:
                 calls.setdefault((f.app, f.parent), {})[f.call] = page
-    return [Job(f.app, str(f.path), page, _link(out / page, f.path, out), title=f.title,
+    return [Job(f.app, str(f.path), page, _link(out / page, f.path, out), title=f.title, place=places.place(f.path),
                 parent=by_id.get((f.app, f.parent), "") if f.parent else "",
                 children=children.get((f.app, f.id), []), calls=calls.get((f.app, f.parent or f.id), {}),
                 out=str(out), reuse=str(reuse or ""))

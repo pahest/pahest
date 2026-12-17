@@ -44,8 +44,7 @@ class Session:
     folder: str = ""                # the working folder
     branch: str = ""                # the git branch
     model: str = ""
-    where: str = ""                 # Desktop app | Code editor | Automation ("" for the terminal)
-    prompts: int = 0                # messages you wrote
+    where: str = ""                 # Desktop app | VS Code | JetBrains | Automation ("" for the terminal)
     first: str = ""                 # your first message
 
     def saw(self, when: Optional[datetime]) -> None:
@@ -150,14 +149,17 @@ def decode_file(source) -> Optional[Tuple[bytes, str]]:
     return (raw, ext) if ext else None
 
 
-def fields(v) -> str:
-    """A tool's input as readable text: `key: value` lines, text with several lines below its key."""
+def fields(v, shown: str = "") -> str:
+    """A tool's input as readable text: `key: value` lines, text with several lines below its key. The key
+    `shown` is left out: the one line that describes the call shows it in full."""
     if isinstance(v, str):
         return v
     if not isinstance(v, dict):
         return json.dumps(v, ensure_ascii=False, indent=2)
     out = []
     for k, x in v.items():
+        if k == shown:
+            continue
         if isinstance(x, str):
             out.append(f"{k}:\n{x}" if "\n" in x else f"{k}: {x}")
         else:
@@ -177,27 +179,27 @@ _SUMMARY_KEYS = ("command", "cmd", "file_path", "notebook_path", "path", "patter
                  "prompt", "skill", "title")
 
 
-def describe(inp) -> str:
-    """One short line that says what a tool call does (its command, file, search …)."""
+def describe(inp) -> Tuple[str, str]:
+    """One short line that says what a tool call does (its command, file, search …), and the key of the input
+    that this line shows in full ("" if none)."""
     if isinstance(inp, str):
         files = re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", inp, re.M)     # a patch
-        return first_line(", ".join(files) if files else inp)
+        return first_line(", ".join(files) if files else inp), ""
     if isinstance(inp, dict):
         for k in _SUMMARY_KEYS:
             v = inp.get(k)
             if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
                 v = " ".join(shlex.quote(x) for x in v)
             if isinstance(v, str) and v.strip():
-                return first_line(v)
-    return ""
+                line = first_line(v)
+                return line, (k if line == v.strip() else "")
+    return "", ""
 
 
 def _add_you(s: Session, item: Item) -> None:
     s.items.append(item)
-    if not item.who:
-        s.prompts += 1
-        if not s.first and item.text and not item.text.startswith("/"):
-            s.first = item.text
+    if not item.who and not s.first and item.text and not item.text.startswith("/"):
+        s.first = item.text
 
 
 # ── Claude Code ───────────────────────────────────────────────────────────────
@@ -220,8 +222,10 @@ def claude_where(entrypoint) -> str:
     e = str(entrypoint or "").lower()
     if "desktop" in e:
         return "Desktop app"
-    if "vscode" in e or "jetbrains" in e:
-        return "Code editor"
+    if "vscode" in e:
+        return "VS Code"
+    if "jetbrains" in e:
+        return "JetBrains"
     if e.startswith("sdk") or "action" in e:
         return "Automation"
     return ""
@@ -340,7 +344,8 @@ def read_claude(path: Path) -> Session:
                     s.items.append(Item("think", str(b["thinking"]).strip(), when))
                 elif k == "tool_use":
                     inp = b.get("input")
-                    item = Item("tool", describe(inp), when, name=str(b.get("name") or "tool"), input=fields(inp),
+                    line, shown = describe(inp)
+                    item = Item("tool", line, when, name=str(b.get("name") or "tool"), input=fields(inp, shown),
                                 call=str(b.get("id") or ""))
                     calls[item.call] = item
                     s.items.append(item)
@@ -383,8 +388,10 @@ def codex_where(meta: dict) -> str:
     o = str(meta.get("originator") or "").lower()
     if "desktop" in o:
         return "Desktop app"
-    if "vscode" in o or "jetbrains" in o:
-        return "Code editor"
+    if "vscode" in o:
+        return "VS Code"
+    if "jetbrains" in o:
+        return "JetBrains"
     if "exec" in o or meta.get("source") == "exec":
         return "Automation"
     return ""
@@ -526,7 +533,8 @@ def read_codex(path: Path) -> Session:
                     raw = json.loads(raw)
                 except ValueError:
                     pass
-            item = Item("tool", describe(raw), when, name=name, input=fields(raw), call=str(p.get("call_id") or ""))
+            line, shown = describe(raw)
+            item = Item("tool", line, when, name=name, input=fields(raw, shown), call=str(p.get("call_id") or ""))
             if kind == "web_search_call":
                 item.output = ""
             calls[item.call] = item

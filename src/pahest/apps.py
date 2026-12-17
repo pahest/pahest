@@ -12,7 +12,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 from .transcripts import codex_helper, codex_meta, parse_time
 
 # The apps, by the short name that Pahest uses for files: the name of the app, and the name of its AI.
-NAMES = {"claude-code": "Claude Code", "codex": "Codex", "claude-desktop": "Cowork (Claude desktop)"}
+NAMES = {"claude-code": "Claude Code", "codex": "Codex", "claude-desktop": "Cowork"}
 AI = {"claude-code": "Claude", "codex": "Codex", "claude-desktop": "Claude"}
 WHERE = ("Pahest looks for Claude Code in ~/.claude, Codex in ~/.codex, and Cowork in the folder of the "
          "Claude desktop app.")
@@ -27,6 +27,14 @@ class Places:
     claude_json: Path     # Claude Code's settings: ~/.claude.json
     codex: Path           # Codex: ~/.codex, or $CODEX_HOME
     desktop: Path         # the Claude desktop app
+    home: Path            # the home folder, or the files/ folder of a backup
+
+    def place(self, path: Path) -> str:
+        """Where a file is, or was, in the home folder: ~/.claude/projects/..."""
+        try:
+            return "~/" + path.relative_to(self.home).as_posix()
+        except ValueError:
+            return str(path)
 
 
 def on_this_computer() -> Places:
@@ -34,11 +42,11 @@ def on_this_computer() -> Places:
     config = os.environ.get("CLAUDE_CONFIG_DIR")
     claude = Path(config).expanduser() if config else home / ".claude"
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser()
-    return Places(claude, claude / ".claude.json" if config else home / ".claude.json", codex, home / DESKTOP)
+    return Places(claude, claude / ".claude.json" if config else home / ".claude.json", codex, home / DESKTOP, home)
 
 
 def in_backup(files: Path) -> Places:
-    return Places(files / ".claude", files / ".claude.json", files / ".codex", files / DESKTOP)
+    return Places(files / ".claude", files / ".claude.json", files / ".codex", files / DESKTOP, files)
 
 
 # What a backup copies: the sessions, and the files that go with them (prompt history, plans, pictures,

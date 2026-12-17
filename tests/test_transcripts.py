@@ -25,7 +25,8 @@ class ClaudeCodeTest(HomeTest):
     def test_tool_result_joins_its_call(self):
         bash = self.read().items[2]
         self.assertEqual(bash.text, "cat login.html")
-        self.assertIn("command: cat login.html", bash.input)
+        self.assertNotIn("cat login.html", bash.input)      # the line above shows it in full
+        self.assertIn("description: Read", bash.input)
         self.assertEqual(bash.output, "<html>old page</html>")
         self.assertEqual(bash.call, "t1")
 
@@ -44,7 +45,7 @@ class ClaudeCodeTest(HomeTest):
         s = self.read()
         self.assertEqual(s.title, "Fix the login page")
         self.assertEqual((s.folder, s.branch, s.model), ("/Users/you/projects/demo", "main", "claude-opus-5-5"))
-        self.assertEqual(s.prompts, 4)        # typed: the request, the queued one, the picture, /model
+        self.assertEqual(sum(1 for i in s.items if i.kind == "you" and not i.who), 4)   # the request, queued, picture, /model
         self.assertEqual(s.started, parse_time("2026-10-24T10:00:00Z"))
         self.assertEqual(s.ended, parse_time("2026-10-24T10:09:00Z"))
 
@@ -52,7 +53,7 @@ class ClaudeCodeTest(HomeTest):
         f = jsonl(self.tmp / "t.jsonl", [cc("user", 0, origin={"kind": "task-notification"},
                                              message={"role": "user", "content": "<task-notification>done</task-notification>"})])
         s = read_claude(f)
-        self.assertEqual((s.items[0].who, s.prompts), ("Background task", 0))
+        self.assertEqual(s.items[0].who, "Background task")
 
     def test_broken_last_line_is_skipped(self):
         f = self.tmp / "t.jsonl"

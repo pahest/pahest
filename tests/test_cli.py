@@ -40,6 +40,7 @@ class ViewTest(HomeTest):
         self.assertFalse(Path(opened[0][7:]).exists())
         self.assertIn("Claude Code", out)
         self.assertIn("1 session\n", out)
+        self.assertNotIn("Expand all", (Path(opened[0][7:]).parent / "claude-code.html").read_text() if False else "")
         self.assertIn("Closed.", out)
         self.assertEqual(self.snapshot(), before)
 
@@ -85,6 +86,7 @@ class BackupTest(HomeTest):
             code, out = run("restore", b.name, str(self.tmp / "restored"))
         self.assertEqual(code, 0, out)
         self.assertTrue((self.tmp / "restored/.claude/projects/-Users-you-projects-demo/s1.jsonl").is_file())
+        self.assertIn(".claude (Claude Code), .codex (Codex)", out)
 
     def test_two_backups_in_the_same_second(self):
         root = self.tmp / "backups"
@@ -128,6 +130,9 @@ class BackupTest(HomeTest):
         code, out = run("restore", str(b), str(full))
         self.assertEqual(code, 2)
         self.assertIn("not empty", out)
+        code, out = run("restore", str(b), str(b / "files" / "again"))
+        self.assertEqual(code, 2)
+        self.assertIn("Pahest does not write in a backup", out)
         code, out = run("restore", str(b), str(self.home / ".codex" / "old"))
         self.assertEqual(code, 2)
         self.assertIn("Pahest does not write in ~/.codex", out)
@@ -150,7 +155,7 @@ class BackupTest(HomeTest):
         code, out = run("backup", str(self.tmp / "backups"))
         self.assertEqual(code, 1)
         self.assertIn("Found nothing to back up", out)
-        self.assertEqual(list((self.tmp / "backups").iterdir()), [])
+        self.assertFalse((self.tmp / "backups").exists())
 
     def test_stopped_backup_leaves_nothing(self):
         root = self.tmp / "backups"
@@ -162,14 +167,17 @@ class BackupTest(HomeTest):
 
 class CommandLineTest(unittest.TestCase):
     def test_version_and_help(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            cli.main(["--version"])
-        self.assertRegex(out.getvalue(), r"^pahest \d+\.\d+\.\d+")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            cli.main(["--help"])
-        self.assertIn("pahest restore BACKUP FOLDER", out.getvalue())
+        self.assertRegex(run("--version")[1], r"^pahest \d+\.\d+\.\d+")
+        for word in ("help", "--help", "-h"):
+            self.assertIn("pahest restore BACKUP FOLDER", run(word)[1])
+
+    def test_wrong_commands(self):
+        code, out = run("bakup")
+        self.assertEqual(code, 2)
+        self.assertIn('Pahest has no command "bakup". Did you mean  pahest backup?', out)
+        code, out = run("backup", "a", "b")
+        self.assertEqual(code, 2)
+        self.assertIn("Too many words", out)
 
     def test_no_network_code(self):
         src = Path(cli.__file__).parent

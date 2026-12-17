@@ -1,7 +1,7 @@
 """The command line: pahest, pahest backup, pahest restore."""
 from __future__ import annotations
 
-import argparse
+import difflib
 import os
 import shutil
 import signal
@@ -20,13 +20,12 @@ HELP = f"""\
 Pahest shows your sessions with Claude Code, Codex and the Claude desktop app in your browser,
 and makes backups of them. It only reads the apps' files and never goes online.
 
-commands:
   pahest                          show your sessions in the browser (nothing is saved)
   pahest backup                   save a backup in {DEFAULT_FOLDER}
   pahest backup FOLDER            save a backup in FOLDER
   pahest restore                  list your backups
   pahest restore BACKUP FOLDER    copy the files of a backup into a new FOLDER
-"""
+  pahest --version                show the version of Pahest"""
 
 
 def _short(path) -> str:
@@ -101,7 +100,7 @@ def view() -> int:
     folder = Path(tempfile.mkdtemp(prefix=f"pahest-view-{os.getpid()}-")).resolve()
     _stop_on_signals()
     try:
-        print(f"Pahest {__version__}: reading your sessions. Nothing is saved.")
+        print("Reading your sessions. Nothing is saved.")
         counts = _make_pages(folder, apps.on_this_computer(),
                              f"Read from this computer on {pages.when(datetime.now().astimezone())}. "
                              "These pages are deleted when you close Pahest.")
@@ -109,7 +108,7 @@ def view() -> int:
             print(f"No sessions found. {apps.WHERE}")
             return 1
         for app, c in counts.items():
-            print(f"  {apps.NAMES[app]:<25}{pages.count(c['sessions'], 'session'):>14}")
+            print(f"  {apps.NAMES[app]:<14}{pages.count(c['sessions'], 'session'):>14}")
         _errors(counts)
         url = (folder / "index.html").as_uri()
         webbrowser.open(url)
@@ -139,6 +138,10 @@ def make_backup(target: str) -> int:
         print(f"Pahest cannot save backups in {_short(root)}: an app keeps its own files in {_short(app)}. "
               f"Choose a folder only for backups, for example {DEFAULT_FOLDER}.")
         return 2
+    here = apps.on_this_computer()
+    if not any(a.exists() for _, a, _ in apps.copied(here, here)):
+        print(f"Found nothing to back up. {apps.WHERE}")
+        return 1
     t0 = time.time()
     work = root / f".in-progress-{os.getpid()}"     # the name has the process id: see _running()
     os.umask(0o077)
@@ -156,7 +159,7 @@ def make_backup(target: str) -> int:
     previous = (backup.backups(root) or [None])[-1]
     stamp = _new_stamp(root)
     try:
-        print(f"Pahest {__version__}: saving a backup in {_short(root / stamp)}")
+        print(f"Saving a backup in {_short(root / stamp)}")
         copied, kept = backup.make(root, work, previous,
                                    lambda app, st: _status(f"Copying {apps.NAMES[app]}: {st.files:,} files"))
         _done_status()
@@ -168,11 +171,8 @@ def make_backup(target: str) -> int:
             shutil.rmtree(work, ignore_errors=True)
             return 1
         counts = _make_pages(work, apps.in_backup(work / "files"), f"Backup of {pages.when(datetime.now())}.", previous)
-        for app, st in copied.items():
-            if st.files:
-                sessions = counts.get(app, {}).get("sessions", 0)
-                print(f"  {apps.NAMES[app]:<25}{pages.count(sessions, 'session') if sessions else 'no sessions':>14}"
-                      f"{pages.count(st.files, 'file'):>15}{_size(st.bytes):>11}")
+        for app, c in counts.items():
+            print(f"  {apps.NAMES[app]:<14}{pages.count(c['sessions'], 'session'):>14}")
         if kept.files:
             print(f"  Kept {kept.files:,} files that the apps deleted, from the previous backup.")
         _errors(counts)
@@ -193,7 +193,7 @@ def make_backup(target: str) -> int:
     if len(total.problems) > 10:
         print(f"  … and {len(total.problems) - 10:,} more files could not be copied.")
     used = max(0, free - shutil.disk_usage(root).free)
-    print(f"Done in {_seconds(t0)}. The backup uses {_size(used)} of new disk space.")
+    print(f"Done in {_seconds(t0)}. It uses {_size(used)} of new disk space.")
     print(f"\nOpen your sessions: {(root / stamp / 'index.html').as_uri()}")
     return 1 if total.problems else 0
 
@@ -201,7 +201,7 @@ def make_backup(target: str) -> int:
 def _list(root: Path) -> int:
     found = backup.backups(root)
     if not found:
-        print(f"No backups in {_short(root)}.")
+        print(f"No backups in {_short(root)}. Type  pahest backup  to make one.")
         return 0
     print(f"Backups in {_short(root)}:")
     for b in reversed(found):
@@ -232,6 +232,9 @@ def restore(name: Optional[str], target: Optional[str]) -> int:
         print(f"Pahest does not write in {_short(app)}, where an app keeps its own files. Give a new folder "
               "outside it, then copy the files that you need yourself.")
         return 2
+    if os.path.commonpath([dest, source.resolve()]) == str(source.resolve()):
+        print("Pahest does not write in a backup. Give a new folder outside it.")
+        return 2
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         print(f"{_short(dest)} is not empty. Give a new or empty folder, so that nothing in it is replaced.")
         return 2
@@ -239,26 +242,35 @@ def restore(name: Optional[str], target: Optional[str]) -> int:
     st = backup.restore(source, dest)
     for p in st.problems[:10]:
         print(f"  Could not copy {_short(p)}")
-    print(f"Copied {st.files:,} files ({_size(st.bytes)}) into {_short(dest)} in {_seconds(t0)}.\n"
-          "The folder has the layout of a home folder: .claude is Claude Code, .codex is Codex, and\n"
-          f"{apps.DESKTOP} is the Claude desktop app. In Finder, press Cmd+Shift+.\n"
-          "to see the folders whose names start with a dot. To use a session again, copy its file to the\n"
-          "same place in your home folder.")
+    folders = ", ".join(f"{rel} ({name})" for rel, name in ((".claude", "Claude Code"), (".codex", "Codex"),
+                                                           (apps.DESKTOP, "Claude desktop app")) if (dest / rel).exists())
+    print(f"Copied {pages.count(st.files, 'file')} ({_size(st.bytes)}) into {_short(dest)} in {_seconds(t0)}: "
+          f"{folders}.\n"
+          "To see these folders in Finder, press Cmd+Shift+. (their names start with a dot).\n"
+          "To use a session again, copy its file to the same place in your home folder. The end of each\n"
+          "session page shows that place.")
     return 1 if st.problems else 0
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(prog="pahest", usage="pahest [backup [FOLDER] | restore [BACKUP FOLDER]]",
-                                 description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--version", action="version", version=f"pahest {__version__}")
-    ap.add_argument("command", nargs="?", choices=["backup", "restore"], help=argparse.SUPPRESS)
-    ap.add_argument("args", nargs="*", help=argparse.SUPPRESS)
-    a = ap.parse_args(argv)
-    if not a.command and not a.args:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
         return view()
-    if a.command == "backup" and len(a.args) <= 1:
-        return make_backup(a.args[0] if a.args else DEFAULT_FOLDER)
-    if a.command == "restore" and len(a.args) <= 2:
-        return restore(*(a.args + [None, None])[:2])
-    ap.error("too many arguments")
+    command, rest = args[0], args[1:]
+    if command in ("help", "--help", "-h"):
+        print(HELP)
+        return 0
+    if command == "--version":
+        print(f"pahest {__version__}")
+        return 0
+    if command == "backup" and len(rest) <= 1:
+        return make_backup(rest[0] if rest else DEFAULT_FOLDER)
+    if command == "restore" and len(rest) <= 2:
+        return restore(*(rest + [None, None])[:2])
+    if command in ("backup", "restore"):
+        print(f"Too many words after  pahest {command}.  Type  pahest help  to see the commands.")
+        return 2
+    guess = difflib.get_close_matches(command, ["backup", "restore", "help"], 1)
+    print(f'Pahest has no command "{command}".' + (f" Did you mean  pahest {guess[0]}?" if guess else "")
+          + "  Type  pahest help  to see the commands.")
     return 2
