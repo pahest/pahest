@@ -59,11 +59,6 @@ def short_path(path: str) -> str:
     return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
 
 
-def _home(text: str) -> str:
-    """Paths in the home folder written short: ~/projects/app."""
-    return text.replace(str(Path.home()) + os.sep, "~" + os.sep)
-
-
 def count(n: int, word: str) -> str:
     return f"{n:,} {word}{'s' if n != 1 else ''}"
 
@@ -149,7 +144,7 @@ def conversation(job: Job, s: Session) -> str:
             res = "" if it.output is None else (f'<div class="label">Result</div><pre>{esc(it.output)}</pre>'
                                                 if it.output.strip() else '<div class="label">No output</div>')
             call = f'<pre>{esc(it.input)}</pre>' if it.input.strip() else ""
-            html.append(f'<details class="tool"><summary><b>{esc(it.name)}</b> {esc(_home(it.text))}{err}</summary>'
+            html.append(f'<details class="tool"><summary><b>{esc(it.name)}</b> {esc(it.text)}{err}</summary>'
                         f'{call}{res}{_files(it.files, job)}</details>')
             if it.call in job.calls:
                 html.append(f'<a class="subagent" href="../../{job.calls[it.call]}">Open this subagent\'s session →</a>')
@@ -263,28 +258,27 @@ def index_page(counts: Dict[str, dict], note: str) -> str:
 def plan(places: apps.Places, out: Path, reuse: Optional[Path] = None) -> List[Job]:
     found = apps.find_sessions(places)
     pages: List[str] = []                               # the page of each session: each one has its own
-    by_id: Dict[Tuple[str, str], str] = {}
     taken = set()
+    of: Dict[str, str] = {}                             # transcript -> its page
     for f in found:
         base = f"pages/{f.app}/{_safe(f.id)}"
         page, n = f"{base}.html", 2
         while page in taken:
             page, n = f"{base}-{n}.html", n + 1
-        pages.append(page)
         taken.add(page)
-        by_id.setdefault((f.app, f.id), page)
-    children: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
-    calls: Dict[Tuple[str, str], Dict[str, str]] = {}      # for a session and all its subagents
+        pages.append(page)
+        of[str(f.path)] = page
+    children: Dict[str, List[Tuple[str, str]]] = {}
+    calls: Dict[str, Dict[str, str]] = {}               # for a session and all its subagents
     for f, page in zip(found, pages):
-        if f.parent and (f.app, f.parent) in by_id:
+        if f.parent in of:
             label = f.title + (f", {when(f.when)}" if f.when else "")
-            children.setdefault((f.app, f.parent), []).append((page, label))
+            children.setdefault(f.parent, []).append((page, label))
             if f.call:
-                calls.setdefault((f.app, f.parent), {})[f.call] = page
+                calls.setdefault(f.parent, {})[f.call] = page
     return [Job(f.app, str(f.path), page, _link(out / page, f.path, out), title=f.title, place=places.place(f.path),
-                parent=by_id.get((f.app, f.parent), "") if f.parent else "",
-                children=children.get((f.app, f.id), []), calls=calls.get((f.app, f.parent or f.id), {}),
-                out=str(out), reuse=str(reuse or ""))
+                parent=of.get(f.parent, ""), children=children.get(str(f.path), []),
+                calls=calls.get(f.parent or str(f.path), {}), out=str(out), reuse=str(reuse or ""))
             for f, page in zip(found, pages)]
 
 

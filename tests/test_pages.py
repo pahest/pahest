@@ -115,6 +115,19 @@ class PagesTest(HomeTest):
         self.build()
         self.assertIn("quote", self.page("pages/claude-code/deep.html"))
 
+    def test_same_session_id_in_two_projects(self):
+        from helpers import SUBAGENT, CLAUDE_SESSION
+        for proj in ("-a", "-b"):
+            jsonl(self.home / f".claude/projects/{proj}/same.jsonl", CLAUDE_SESSION)
+            jsonl(self.home / f".claude/projects/{proj}/same/subagents/agent-x.jsonl", SUBAGENT)
+        self.build()
+        pages_ = sorted(p.name for p in (self.out / "pages/claude-code").glob("same*.html"))
+        self.assertEqual(pages_, ["same-2.html", "same-agent-x-2.html", "same-agent-x.html", "same.html"])
+        self.assertIn('href="../../pages/claude-code/same-2.html">another session', self.page("pages/claude-code/same-agent-x-2.html"))
+        own = self.page("pages/claude-code/same.html")
+        self.assertIn("same-agent-x.html", own)
+        self.assertNotIn("same-agent-x-2.html", own)
+
     def test_two_codex_files_with_one_id_have_two_pages(self):
         from helpers import cx
         day = self.home / ".codex/sessions/2026/10/27"

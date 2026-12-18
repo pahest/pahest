@@ -2,7 +2,7 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import PNG, HomeTest, jsonl, cc, CODEX_SESSION
+from helpers import PNG, PNG64, HomeTest, jsonl, cc, CODEX_SESSION
 
 from pahest.transcripts import parse_time, read_claude, read_codex
 
@@ -118,6 +118,26 @@ class CodexRequestTest(HomeTest):
         self.assertEqual([i.text for i in read_codex(path).items],
                          ["(Files: Photo 1.jpg, Photo 2.jpg)\n\nMake it blue.", "Hi", "## Notes\nplain text"])
 
+
+
+class MoreShapesTest(HomeTest):
+    def test_pictures_sent_with_a_command(self):
+        path = self.tmp / "s.jsonl"
+        jsonl(path, [cc("user", 0, message={"role": "user", "content": "<command-name>/review</command-name>"}),
+                     cc("user", 0, isMeta=True, message={"role": "user", "content": [
+                         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG64}},
+                         {"type": "text", "text": "Review the code."}]})])
+        you = read_claude(path).items[0]
+        self.assertEqual((you.text, len(you.files)), ("/review", 1))
+
+    def test_codex_tool_search(self):
+        from helpers import cx
+        path = self.tmp / "rollout.jsonl"
+        jsonl(path, [cx("response_item", 0, {"type": "tool_search_call", "call_id": "t", "arguments": {"query": "pdf"}}),
+                     cx("response_item", 1, {"type": "tool_search_output", "call_id": "t", "tools": [{"name": "read_pdf"}]})])
+        tool = read_codex(path).items[0]
+        self.assertEqual((tool.name, tool.text), ("tool search", "pdf"))
+        self.assertIn("read_pdf", tool.output)
 
 if __name__ == "__main__":
     unittest.main()

@@ -48,4 +48,4 @@ details.tool{border-left:3px solid var(--line);padding-left:8px}
 .cut{color:var(--muted);text-align:center;border-top:1px dashed var(--line);padding-top:6px;margin:18px 0}
 .files{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.doc{border:1px solid var(--line);border-radius:6px;padding:4px 8px}
 .children{padding-left:20px}
-@media print{details>*{display:block}#expand,nav,#q{display:none}}
+@media print{#expand,nav,#q{display:none}}

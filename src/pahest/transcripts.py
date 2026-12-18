@@ -350,7 +350,12 @@ def read_claude(path: Path) -> Session:
                     calls[item.call] = item
                     s.items.append(item)
             continue
-        if o.get("isMeta"):             # a note Claude Code added, not typed by you
+        if o.get("isMeta"):             # a note Claude Code added, not typed by you: only its pictures are shown
+            files = []
+            _claude_blocks(content, files)
+            mine = [i for i in s.items if i.kind == "you"]
+            if files and mine:
+                mine[-1].files += files     # the pictures you sent with a command (/review with a screenshot)
             continue
         files = []
         for b in content if isinstance(content, list) else []:
@@ -381,7 +386,7 @@ CODEX_CONTEXT_TAGS = {"environment_context", "codex_internal_context", "goal_con
                       "external_codex_apps_writing_block_edits", "permissions", "image"}
 CODEX_CONTEXT_STARTS = ("# AGENTS.md instructions", "## AGENTS.md instructions", "<permissions instructions>",
                         "</image>")
-_WRAPPED = re.compile(r"^\s*<([A-Za-z_][\w\-]*)[^>]*>(.*?)(?:</\1>)?\s*$", re.S)
+_OPEN_TAG = re.compile(r"\s*<([A-Za-z_][\w\-]*)[^>\n]*>")
 
 
 def codex_where(meta: dict) -> str:
@@ -411,21 +416,25 @@ def codex_helper(meta: dict) -> str:
 _REQUEST = re.compile(r"^## My request(?: for Codex)?:[ \t]*$", re.M)
 _CONTEXT_HEADS = ("# Files mentioned by the user:", "# Files pasted by the user:", "# Applications mentioned by the user:",
                   "# In app browser:", "# Chrome tabs:", "## Referenced ChatGPT conversation:", "<in-app-browser-context")
-_ATTACHED = re.compile(r"^# Files mentioned by the user:\s*$(.*?)(?=^# |\Z)", re.M | re.S)
+_ATTACHED = re.compile(r"^# Files (?:mentioned|pasted) by the user:\s*$(.*?)(?=^# |\Z)", re.M | re.S)
 
 
 def _codex_text(text: str) -> Optional[str]:
     """What to show of one part of a user message; None for context that Codex added."""
     request = _REQUEST.search(text) if text.lstrip().startswith(_CONTEXT_HEADS) else None
     if request:                     # Codex put context (files, browser tabs, a chat) above your words
-        files = re.findall(r"^## (.+?):", "".join(_ATTACHED.findall(text[:request.start()])), re.M)
-        mine = text[request.end():].strip()
-        return (f"(Files: {', '.join(files)})\n\n" if files else "") + mine
+        above, mine = text[:request.start()], text[request.end():].strip()
+        chat = "## Referenced ChatGPT conversation:"
+        files = re.findall(r"^## (.+?):", "".join(_ATTACHED.findall(above.split(chat)[0])), re.M)
+        notes = ([f"(Files: {', '.join(files)})"] if files else []) + (["(With a ChatGPT conversation)"]
+                                                                        if chat in above else [])
+        return "\n".join(notes) + "\n\n" + mine if notes else mine
     if text.lstrip().startswith(CODEX_CONTEXT_STARTS):
         return None
-    m = _WRAPPED.match(text)
+    m = _OPEN_TAG.match(text)       # text in a tag: <environment_context>...</environment_context>
     if m:
-        tag, inner = m.group(1), m.group(2).strip()
+        tag, inner = m.group(1), text[m.end():].rstrip()
+        inner = (inner[:-len(f"</{tag}>")] if inner.endswith(f"</{tag}>") else inner).strip()
         if tag in CODEX_CONTEXT_TAGS:
             return None
         if tag == "turn_aborted":
@@ -522,12 +531,13 @@ def read_codex(path: Path) -> Session:
                      if isinstance(x, dict) and str(x.get("text") or "").strip()]
             if texts:
                 s.items.append(Item("think", "\n\n".join(texts).strip(), when))
-        elif kind in ("function_call", "custom_tool_call", "local_shell_call", "web_search_call"):
-            name = str(p.get("name") or {"local_shell_call": "shell", "web_search_call": "web search"}.get(kind, "tool"))
+        elif kind in ("function_call", "custom_tool_call", "local_shell_call", "web_search_call", "tool_search_call"):
+            name = str(p.get("name") or {"local_shell_call": "shell", "web_search_call": "web search",
+                                         "tool_search_call": "tool search"}.get(kind, "tool"))
             if isinstance(p.get("namespace"), str) and p["namespace"]:
                 name = f"{p['namespace']}.{name}"
-            raw = p.get("arguments") if kind == "function_call" else p.get("input") if kind == "custom_tool_call" \
-                else p.get("action")
+            raw = p.get("arguments") if kind in ("function_call", "tool_search_call") \
+                else p.get("input") if kind == "custom_tool_call" else p.get("action")
             if isinstance(raw, str) and kind == "function_call":
                 try:
                     raw = json.loads(raw)
@@ -539,10 +549,11 @@ def read_codex(path: Path) -> Session:
                 item.output = ""
             calls[item.call] = item
             s.items.append(item)
-        elif kind in ("function_call_output", "custom_tool_call_output"):
+        elif kind in ("function_call_output", "custom_tool_call_output", "tool_search_output"):
             item = calls.get(str(p.get("call_id") or ""))
             if item is not None:
-                item.output = _ANSI.sub("", _codex_output(p.get("output"), item.files))
+                out = p.get("output") if "output" in p else json.dumps(p.get("tools"), ensure_ascii=False, indent=2)
+                item.output = _ANSI.sub("", _codex_output(out, item.files))
         elif kind == "image_generation_call":
             f = decode_file({"media_type": "image/png", "data": p.get("result")})
             if f:

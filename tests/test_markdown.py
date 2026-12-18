@@ -37,5 +37,26 @@ class MarkdownTest(unittest.TestCase):
         self.assertIn('<a href="https://example.com/x">', h)
 
 
+    def test_code_in_a_list_item(self):
+        h = to_html("1. Create:\n   ```python\n   def f():\n       return 1\n\n   print(f())\n   ```\n2. Run it\n3. **Done**")
+        self.assertIn("<li>Create:<pre><code>def f():\n    return 1\n\nprint(f())</code></pre></li>", h)
+        self.assertIn("<li><strong>Done</strong></li></ol>", h)
+
+    def test_numbers_of_a_list(self):
+        self.assertEqual(to_html("1. a\n\n2. b"), "<ol><li>a</li><li>b</li></ol>")
+        self.assertIn("<ol start=3><li>x</li>", to_html("Text\n\n3. x\n4. y"))
+
+    def test_fences_and_headings_keep_their_text(self):
+        self.assertIn("<code>npm install</code> is the command.", to_html("```npm install``` is the command."))
+        self.assertIn("<h4>Using C# and F#</h4>", to_html("## Using C# and F#"))
+        self.assertIn("```bash\nb</code></pre>", to_html("```\na\n```bash\nb\n```"))
+
+    def test_long_lines_are_fast(self):
+        import time
+        t = time.time()
+        for text in ("**a " * 20000, "[" * 20000, "x *a" * 20000):
+            to_html(text)
+        self.assertLess(time.time() - t, 2)
+
 if __name__ == "__main__":
     unittest.main()

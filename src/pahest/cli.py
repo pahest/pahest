@@ -148,7 +148,7 @@ def make_backup(target: str) -> int:
     try:
         root.mkdir(parents=True, exist_ok=True)
         for old in root.glob(".in-progress-*"):         # left by a run that was stopped
-            if not _running(old):
+            if old == work or not _running(old):
                 shutil.rmtree(old, ignore_errors=True)
         work.mkdir()
         free = shutil.disk_usage(root).free

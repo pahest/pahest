@@ -8,16 +8,16 @@ from __future__ import annotations
 
 import html
 import re
-from typing import List
+from typing import List, Tuple
 
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)")
-_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")      # a backtick fence has no backtick after it
+_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 _RULE = re.compile(r"^ {0,3}([-*_])(\s*\1){2,}\s*$")
 _ITEM = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$")
 _TABLE_LINE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 _INLINE = re.compile(
     r"(?P<ticks>`+)(?P<code>.+?)(?P=ticks)"
-    r"|\[(?P<label>[^\]\n]+)\]\((?P<href>(?:https?://|mailto:)[^)\s]+)\)"
+    r"|\[(?P<label>[^\[\]\n]+)\]\((?P<href>(?:https?://|mailto:)[^)\s]+)\)"
     r"|(?P<url>https?://[^\s<>()\"']+[^\s<>()\"'.,;:!?])")
 
 
@@ -39,6 +39,8 @@ def _emphasis(escaped: str) -> str:
 
 def inline(text: str) -> str:
     """One line: code, links and web addresses are set aside first, so that **bold** can go around them."""
+    if len(text) > 20000:           # a very long line (a log, a list of files): plain text, which is much faster
+        return esc(text)
     held: List[str] = []
 
     def hold(m) -> str:
@@ -60,36 +62,64 @@ def _cells(row: str) -> List[str]:
     return [c.strip() for c in re.split(r"(?<!\\)\|", row)]
 
 
-def _list(items: List[list]) -> str:
-    """List items, nested by their indent."""
-    out: List[str] = []
-    open_lists: List[tuple] = []                   # (indent, tag) of each list that is open
-    for indent, tag, text in items:
-        if open_lists and indent > open_lists[-1][0]:
-            out.append(f"<{tag}>")                  # a list inside the item before
-            open_lists.append((indent, tag))
-        else:
-            while open_lists and indent < open_lists[-1][0]:
-                out.append(f"</li></{open_lists.pop()[1]}>")
-            if open_lists:
-                out.append("</li>")
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _block_start(line: str) -> bool:
+    return bool(_FENCE.match(line) or _HEADING.match(line) or _RULE.match(line) or _ITEM.match(line)
+                or line.lstrip().startswith(">"))
+
+
+def _list(lines: List[str], i: int, depth: int) -> Tuple[str, int]:
+    """The list that starts at line i. An item has the lines below it that are indented more than its
+    marker: more text, a code block, or a list in the list. Returns the HTML and the next line."""
+    first = _ITEM.match(lines[i])
+    base, ordered = _indent(lines[i]), first.group(2)[0].isdigit()
+    n, items = len(lines), []
+
+    def sibling(line: str) -> bool:
+        m = _ITEM.match(line)
+        return bool(m) and _indent(line) == base and m.group(2)[0].isdigit() == ordered
+    while i < n and sibling(lines[i]):
+        body = [_ITEM.match(lines[i]).group(3)]
+        i += 1
+        while i < n:
+            j = i
+            while j < n and not lines[j].strip():
+                j += 1
+            if j < n and _indent(lines[j]) > base:     # indented: it is part of the item, blank lines too
+                body += [""] * (j - i) + [lines[j]]
+                i = j + 1
             else:
-                out.append(f"<{tag}>")
-                open_lists.append((indent, tag))
-        out.append(f"<li>{inline(text)}")
-    while open_lists:
-        out.append(f"</li></{open_lists.pop()[1]}>")
-    return "".join(out)
+                break
+        items.append(body)
+        j = i
+        while j < n and not lines[j].strip():
+            j += 1
+        if j < n and sibling(lines[j]):              # a blank line between items: still the same list
+            i = j
+    parts = []
+    for text, *rest in items:
+        cut = min((_indent(x) for x in rest if x.strip()), default=0)
+        rest = [x[cut:] for x in rest]
+        k = 0
+        while k < len(rest) and rest[k].strip() and not _block_start(rest[k]):
+            k += 1
+        html_ = "<br>".join(inline(x.strip()) for x in [text] + rest[:k])
+        more = "\n".join(rest[k:]).strip("\n")
+        if more:
+            html_ += to_html(more, depth + 1) if depth < 8 else f"<p>{esc(more)}</p>"
+        parts.append(f"<li>{html_}</li>")
+    tag = "ol" if ordered else "ul"
+    number = int(first.group(2)[:-1]) if ordered else 1
+    return f'<{tag}{f" start={number}" if number != 1 else ""}>{"".join(parts)}</{tag}>', i
 
 
 def to_html(md: str, depth: int = 0) -> str:
-    lines = md.replace("\r\n", "\n").split("\n")
+    lines = [x.expandtabs(4) for x in md.replace("\r\n", "\n").split("\n")]
     out: List[str] = []
     i, n = 0, len(lines)
-
-    def block_start(line: str) -> bool:
-        return bool(_FENCE.match(line) or _HEADING.match(line) or _RULE.match(line) or _ITEM.match(line)
-                    or line.lstrip().startswith(">"))
 
     while i < n:
         line = lines[i]
@@ -98,10 +128,10 @@ def to_html(md: str, depth: int = 0) -> str:
             continue
         m = _FENCE.match(line)
         if m:
-            fence = m.group(1)
+            end = re.compile(rf"^ {{0,3}}{re.escape(m.group(1)[0])}{{{len(m.group(1))},}}\s*$")
             body = []
             i += 1
-            while i < n and not lines[i].strip().startswith(fence):
+            while i < n and not end.match(lines[i]):
                 body.append(lines[i])
                 i += 1
             i += 1
@@ -137,21 +167,12 @@ def to_html(md: str, depth: int = 0) -> str:
             out.append(f'<div class="table"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
             continue
         if _ITEM.match(line):
-            items: List[list] = []                    # [indent, list tag, text]
-            while i < n:
-                m = _ITEM.match(lines[i])
-                if m:
-                    items.append([len(m.group(1).expandtabs(4)), "ol" if m.group(2)[0].isdigit() else "ul", m.group(3)])
-                elif lines[i].strip() and lines[i].startswith((" ", "\t")) and items:
-                    items[-1][2] += " " + lines[i].strip()   # an item that goes on to the next line
-                else:
-                    break
-                i += 1
-            out.append(_list(items))
+            html_, i = _list(lines, i, depth)
+            out.append(html_)
             continue
         para = [line]
         i += 1
-        while i < n and lines[i].strip() and not block_start(lines[i]):
+        while i < n and lines[i].strip() and not _block_start(lines[i]):
             para.append(lines[i])
             i += 1
         out.append("<p>" + "<br>".join(inline(x.strip()) for x in para) + "</p>")

@@ -15,11 +15,15 @@
       document.getElementById('none').hidden = found > 0;
       try { history.replaceState(null, '', words.length ? '#' + encodeURIComponent(q.value) : location.pathname); } catch (e) {}
     };
-    if (location.hash.length > 1) q.value = decodeURIComponent(location.hash.slice(1));
+    try { if (location.hash.length > 1) q.value = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
     q.addEventListener('input', run);
     window.addEventListener('pageshow', run);
     run();
   }
+  // A printed page shows everything, folded parts too.
+  window.addEventListener('beforeprint', function () {
+    [].forEach.call(document.querySelectorAll('main details'), function (d) { d.open = true; });
+  });
   var b = document.getElementById('expand');
   if (b) b.addEventListener('click', function () {
     var open = b.textContent === 'Expand all';

@@ -113,6 +113,13 @@ class BackupTest(HomeTest):
         sub = "pages/claude-code/s1-agent-a1.html"
         self.assertEqual((new / sub).read_text(), (old / sub).read_text())
 
+    def test_a_stopped_run_with_the_same_process_id(self):
+        root = self.tmp / "backups"
+        (root / f".in-progress-{os.getpid()}" / "files").mkdir(parents=True)
+        code, out = run("backup", str(root))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len([d for d in root.iterdir()]), 1)
+
     def test_lists_backups_in_another_folder(self):
         root = self.tmp / "disk" / "backups"
         run("backup", str(root))

@@ -78,7 +78,7 @@ class Found:
     app: str              # claude-code | codex | claude-desktop
     path: Path            # the transcript
     id: str               # the name of its page: unique for the app
-    parent: str = ""      # the session that started this one (a subagent)
+    parent: str = ""      # the transcript of the session that started this one (a subagent)
     title: str = ""       # the name the app keeps for it apart from the transcript, or what a subagent was for
     call: str = ""        # a Claude Code subagent: the id of the tool call that started it
     when: Optional[datetime] = None
@@ -97,7 +97,7 @@ def _claude_sessions(app: str, root: Path, pattern: str) -> List[Found]:
             except (OSError, ValueError):
                 meta = {}
             meta = meta if isinstance(meta, dict) else {}
-            out.append(Found(app, sub, f"{f.stem}-{sub.stem}", parent=f.stem, call=str(meta.get("toolUseId") or ""),
+            out.append(Found(app, sub, f"{f.stem}-{sub.stem}", parent=str(f), call=str(meta.get("toolUseId") or ""),
                              title=str(meta.get("description") or meta.get("agentType") or "Subagent")))
     return out
 
@@ -117,7 +117,7 @@ def _codex_sessions(codex: Path) -> List[Found]:
                     continue
     titles = _codex_titles(codex)
     metas = {key: codex_meta(f) for key, f in newest.items()}
-    largest: Dict[str, Tuple[int, str]] = {}      # session id -> its largest file: Codex can write two with one id
+    largest: Dict[str, Tuple[int, Path]] = {}     # session id -> its largest file: Codex can write two with one id
     for key, f in newest.items():
         sid = str(metas[key].get("id") or "")
         try:
@@ -125,13 +125,13 @@ def _codex_sessions(codex: Path) -> List[Found]:
         except OSError:
             size = 0
         if sid and (sid not in largest or size > largest[sid][0]):
-            largest[sid] = (size, key)
+            largest[sid] = (size, f)
     out = []
     for key, f in sorted(newest.items()):
         meta = metas[key]
         sid = str(meta.get("id") or "")
         helper = codex_helper(meta)
-        parent = largest.get(str(meta.get("parent_thread_id") or ""), (0, ""))[1] if helper else ""
+        parent = str(largest.get(str(meta.get("parent_thread_id") or ""), (0, ""))[1]) if helper else ""
         out.append(Found("codex", f, key, parent=parent, title=titles.get(sid) or helper.capitalize(),
                          when=parse_time(meta.get("timestamp"))))
     return out
