@@ -9,11 +9,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python: ["system", "3.13"]
+        os: [macos-latest, ubuntu-latest]
+        python: ["system", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -1,0 +1,51 @@
+/* Pahest pages. Fonts and colours of this computer only: nothing is loaded from the internet. */
+:root{--bg:#fbfaf8;--fg:#1f1f1c;--muted:#6b6a64;--line:#e6e3dc;--code:#f3f1ec;--you:#2f5fb3;--you-bg:#eef3fc;
+--ai:#2d7a52;--link:#2f5fb3;--err:#b3261e;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1b1a;--fg:#e6e4de;--muted:#9a978f;--line:#34332f;--code:#252523;
+--you:#8fb3f0;--you-bg:#1f2836;--ai:#7fc9a0;--link:#8fb3f0;--err:#f28b82}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+pre,code,details.tool summary{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+main{max-width:900px;margin:0 auto;padding:14px 16px 40px}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+nav{color:var(--muted);margin-bottom:8px}
+h1{font-size:22px;line-height:1.3;margin:6px 0 4px}h2{font-size:15px;color:var(--muted);margin:22px 0 6px}
+h3,h4,h5,h6{font-size:15px;margin:14px 0 4px}
+.meta{color:var(--muted);margin:2px 0;font-size:13.5px}.foot{color:var(--muted);margin-top:30px}
+button{font:inherit;color:var(--link);background:none;border:0;padding:0;cursor:pointer}
+pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:6px 0;
+white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.45}
+code{font-size:12.5px}p code,li code,td code{background:var(--code);padding:1px 4px;border-radius:4px}
+blockquote{margin:6px 0;padding:0 12px;border-left:3px solid var(--line);color:var(--muted)}
+.table{overflow-x:auto}table{border-collapse:collapse;margin:6px 0}th,td{border:1px solid var(--line);padding:3px 8px;text-align:left}
+img{max-width:100%;max-height:420px;border:1px solid var(--line);border-radius:6px}
+/* the start page */
+.apps{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));margin-top:18px}
+.app{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;padding:14px;color:var(--fg)}
+.app b{font-size:16px;color:var(--link)}.app:hover{border-color:var(--link);text-decoration:none}
+/* a list of sessions */
+#q{width:100%;font:inherit;padding:7px 10px;margin:12px 0 2px;border:1px solid var(--line);border-radius:6px;
+background:var(--bg);color:var(--fg)}
+.list{list-style:none;margin:0;padding:0}.list li{padding:6px 0;border-bottom:1px solid var(--line)}
+.list a{display:flex;gap:12px}.list .title{flex:1;font-weight:600}.t{color:var(--muted);font-weight:400;white-space:nowrap}
+.sub{color:var(--muted);font-size:12px}
+/* a session */
+.conv{margin-top:14px}
+.who{font-weight:700;margin:16px 0 4px}.who .t{margin-left:10px;font-size:12px}
+details.tool summary{font-size:12.5px}
+.who.ai{color:var(--ai)}
+.msg.you{background:var(--you-bg);border-left:3px solid var(--you);border-radius:6px;padding:4px 12px 8px;margin:16px 0 6px}
+.msg.you .who{color:var(--you);margin:2px 0}.msg.you.auto{opacity:.8}
+.msg.you .text,.think .text{white-space:pre-wrap;word-break:break-word}
+.msg.ai p{margin:6px 0}
+details{margin:3px 0}summary{cursor:pointer;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details[open]>summary{white-space:normal}summary b{color:var(--fg);font-weight:600}
+details.think>.text,details.think>p{color:var(--muted);border-left:3px solid var(--line);padding-left:12px;margin:4px 0}
+details.tool{border-left:3px solid var(--line);padding-left:8px}
+.label{color:var(--muted);font-size:12px;margin-top:4px}.err,.problem{color:var(--err)}
+.subagent{display:block;margin:0 0 6px 11px}
+.note .who{color:var(--muted);font-weight:400;margin:10px 0 2px}
+.cut{color:var(--muted);text-align:center;border-top:1px dashed var(--line);padding-top:6px;margin:18px 0}
+.files{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.doc{border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.children{padding-left:20px}
+@media print{#expand,nav,#q{display:none}}

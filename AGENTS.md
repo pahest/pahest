@@ -1,43 +1,35 @@
 # Pahest: notes for people and AI agents who change the code
 
-Pahest makes full local backups of Claude Code, Codex and Claude desktop data on macOS, and makes them readable offline. Read this before you change anything. The user guide is `README.md` and `docs/details.md`.
+Pahest shows the sessions of Claude Code, Codex and the Claude desktop app as web pages, and makes backups of them. Keep it small: a change that adds an option, a file format or a screen must be worth it to most users. The user guide is `README.md` and https://pahest.revdoku.net.
 
-## Rules that must not be broken
+## Rules
 
-1. **Read only.** Never write to, or run, the apps (`~/.claude`, `~/.codex`, `~/Library`, `/Applications`). `guard.py` enforces this with an audit hook: writes are allowed only in the backup folder, `~/pahest-backups` and a private temp folder. Do not weaken the guard to make something work.
-2. **No network, ever.** The guard refuses sockets, DNS and HTTP. Do not add code that downloads chats from claude.ai or chatgpt.com: the companies' terms do not allow scripted access, even for a backup. Online chats are covered only by the apps' own "Export data".
-3. **Nothing is shortened.** Web pages and Markdown copies show every part of a session in full. The raw app files are copied byte for byte and never changed. Where a page shows less than every byte (a repeat, a compacted copy, encrypted data), it says so and links to the line in the raw transcript.
-4. **Every run is a full backup** in a new folder named by its start time. Nothing is skipped as "unchanged"; APFS clones only save disk space.
-5. **Plain files, no dependencies.** Python 3.9+ standard library only. No database of our own, no server, no scheduler.
-6. **Text from sessions is never trusted.** It is escaped in HTML, never run, and can never name a path outside the backup.
+1. **Read only.** Never write to the folders of the apps, and never run the apps. Pahest writes only in the folder of the pages (a temporary folder, or a backup) and in the folder that `pahest restore` gets, which must be new or empty.
+2. **No network.** Pahest never connects to the internet, and its pages load nothing from it. Do not add code that downloads chats from claude.ai or chatgpt.com: the terms of these services do not allow it.
+3. **Nothing is shortened.** A page shows each message, thinking, tool call and tool result in full. A backup copies the apps' files byte for byte. Only bookkeeping (ids, token counts, settings, text the app adds by itself) is left out of the pages; each page links to its transcript file.
+4. **Plain files, no dependencies.** Python 3.9 or later, standard library only. No database, no server, no settings file.
+5. **Text from sessions is never trusted.** It is escaped. Only `http`, `https` and `mailto` links are clickable.
+6. **Plain, short English** in messages and documents. Many users are not programmers.
 
-## How a run works
-
-`cli.py`: prechecks (`precheck.py`) → questions, or a saved profile (`profile.py`) → copy each source (`sources/`, through `store.py`) → readable copies (`readable.py`) → verification (`verify.py`) → report (`report.py`). `--regenerate` (`regenerate.py`) rebuilds only the readable copies and reports of an existing backup.
+## Files
 
 | File | What it does |
-|---|---|
-| `store.py` | Writes files into the backup: clone or copy, SHA-256, carry-forward of items an app deleted. |
-| `readable.py` | Reads the raw transcripts of a backup and builds a conversation (`Conv`), then Markdown and web pages. |
-| `htmlview.py` | Markdown to HTML, and the values for the page templates. |
-| `template.py`, `templates/` | All HTML, CSS and the page script, as Mustache-style templates. Keep markup out of Python. |
-| `guard.py` | The read-only and no-network guard. |
-| `verify.py`, `report.py` | Checks after the run; `report.html`, `backup.json` and the list of runs. |
+| --- | --- |
+| `cli.py` | The commands: `pahest` (view), `pahest backup`, `pahest restore`. |
+| `apps.py` | Where each app keeps its files, what a backup copies (`COPIED`), and how to find the sessions. |
+| `transcripts.py` | Reads a Claude Code or Codex transcript into a list of items: your messages, AI text, thinking, tool calls. |
+| `pages.py` | Makes the start page, one list for each app and one page for each session, in several processes. |
+| `markdown.py` | Markdown to safe HTML, for the text of the AI. |
+| `backup.py` | Copies files (as APFS clones where possible), keeps files the apps deleted, restores. |
+| `pages.py` → `_write` | In a backup, a page or picture that is the same as in the previous backup is a clone of it. |
+| `assets/` | `style.css` and `pahest.js` (the search box and "Expand all"). |
+
+A backup folder is `files/` (the apps' files, in the layout of a home folder), `pages/`, `assets/`, `index.html`, one list page for each app and `README.txt`.
 
 ## Working on it
 
-- Tests: `python3 -m unittest discover -s tests -t tests`. They use a fake home folder, no network, and must pass on Python 3.9 (`/usr/bin/python3`) and a current Python.
-- The page script (`templates/app.js`) has no unit tests. After changing it, open the pages in a browser, or drive them with headless Chrome.
-- To try a change on a real backup without making a new one: `./pahest --regenerate`.
-- A new app (Gemini CLI, …) needs: a source in `sources/`, a reader in `readable.py`, its list page in `APP_LISTS` and its own pages (prompt history, databases) in `APP_PAGES`. The top bar, the More menu and the filters are built from these tables.
-- Pages load nothing from the internet: no CDN, no remote fonts, styles or scripts. Fonts are the computer's own.
-- When you add a kind of record or field from an app, show it in full, or list it as bookkeeping in `readable.py`. Add a test in `tests/test_readable.py` that the text is on the page.
-- Write messages and documentation in plain, short English: the users are not all technical.
-
-## Limits to keep in mind
-
-- macOS only; `cli.py` stops on other systems.
-- Only data on the Mac. claude.ai and chatgpt.com chats are not on the Mac (see rule 2).
-- Reasoning that the apps store encrypted cannot be made readable.
-- The Cowork disk image of Claude desktop is copied as it is; its contents are not readable without the app.
-- Pages can be large (tens of MB); keep the page script free of work that grows with page size at load.
+- Tests: `python3 -m unittest discover -s tests -t tests`. They use a fake home folder and must pass on Python 3.9 (`/usr/bin/python3` on a Mac) and a current Python.
+- Try it on your own sessions: `./pahest`, or `./pahest backup /tmp/pahest-test`.
+- After a change to the pages or to `pahest.js`, look at the pages in a browser.
+- A new app needs: its folder in `apps.Places`, what to copy in `apps.COPIED`, a finder in `apps.find_sessions`, and a reader in `transcripts.py`.
+- When an app adds a new kind of record, show it if it is part of the conversation, else leave it out (add its type to the skip list if it is large).

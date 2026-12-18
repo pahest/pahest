@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pahest"
 dynamic = ["version"]
-description = "Full local backups of your Claude Code and Codex sessions on macOS, readable offline."
+description = "See and back up your sessions with Claude Code, Codex and the Claude desktop app, offline."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -13,6 +13,7 @@ dependencies = []
 classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Environment :: Console",
   "Topic :: System :: Archiving :: Backup",
@@ -31,4 +32,4 @@ version = { attr = "pahest.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-pahest = ["templates/*"]
+pahest = ["assets/*"]
