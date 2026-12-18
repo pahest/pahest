@@ -1,6 +1,6 @@
 # Pahest
 
-Pahest shows your sessions with **Claude Code**, **Codex** and the **Claude desktop app** in your browser. It can also make a backup of them, and copy a backup back into a folder.
+Pahest shows your sessions with **Claude Code**, **Codex** and the **Claude desktop app** in your browser. It can also make a backup of them, and get files back from a backup.
 
 It works offline. It only reads the files of the apps, and it never changes them.
 
@@ -46,13 +46,13 @@ The pages are temporary. When you are done, press **Enter** in the Terminal. Pah
 
 Type `pahest backup`. Pahest copies the files of the apps into a new folder in `~/pahest-backups`, named by the date and time, for example `2026-12-18-10-00-00`. It also makes the same web pages in it: open `index.html` in that folder.
 
-**Claude Code deletes sessions after 30 days.** Make a backup at least once a month. A new backup keeps the sessions that an app deleted after the previous backup.
+**Claude Code deletes sessions after 30 days.** Make a backup every week. A new backup keeps the sessions that an app deleted after the previous backup.
 
 - Each backup is complete. You can delete old backups when you do not need them.
 - On a Mac, a backup takes little new disk space: the files that did not change share space with the originals and with the previous backup.
 - To save the backups on another disk, give a folder: `pahest backup /Volumes/MyDisk/pahest-backups`. There, a backup takes as much space as the files of the apps. To see the backups there: `pahest restore /Volumes/MyDisk/pahest-backups`.
 
-### Copy a backup back
+### Get files from a backup
 
 Type `pahest restore` to see your backups. Then copy one into a new folder, for example:
 

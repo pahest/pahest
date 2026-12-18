@@ -176,7 +176,7 @@ def make_backup(target: str) -> int:
             return 1
         _make_pages(work, apps.in_backup(work / "files"), f"Backup of {pages.when(datetime.now())}.", previous)
         if kept.files:
-            print(f"  Kept {kept.files:,} files that the apps deleted, from the previous backup.")
+            print(f"  Kept {pages.count(kept.files, 'file')} that the apps deleted, from the previous backup.")
         if (root / stamp).exists():                     # another backup took this name while this one ran
             stamp = _new_stamp(root)
         backup.readme(work, stamp, __version__, _name(root / stamp))
@@ -279,7 +279,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if command == "restore" and len(rest) <= 2:
         return restore(*(rest + [None, None])[:2])
     if command in ("backup", "restore"):
-        print(f"Too many words after  pahest {command}.  Type  pahest help  to see the commands.")
+        example = {"backup": '"/Volumes/My Disk/pahest-backups"', "restore": 'BACKUP "/Volumes/My Disk/restored"'}
+        print(f"Too many words after  pahest {command}.  If a folder name has a space, put quotes around it, "
+              f"for example:  pahest {command} {example[command]}")
         return 2
     guess = difflib.get_close_matches(command, ["backup", "restore", "help"], 1)
     print(f'Pahest has no command "{command}".' + (f" Did you mean  pahest {guess[0]}?" if guess else "")
