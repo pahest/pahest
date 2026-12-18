@@ -141,7 +141,7 @@ def make(root: Path, work: Path, previous: Optional[Path],
     kept = Stats()
     if previous:
         old = previous / "files"
-        moved = _codex_sessions(dst.codex)
+        moved = _codex_names(dst.codex)
         for folder, _dirs, names in os.walk(old):
             for name in names:
                 rel = Path(folder, name).relative_to(old)
@@ -150,14 +150,15 @@ def make(root: Path, work: Path, previous: Optional[Path],
     return copied, kept
 
 
-def _codex_sessions(codex: Path) -> set:
+def _codex_names(codex: Path) -> set:
     """The Codex sessions in a backup, by name. Codex moves old sessions to archived_sessions/ and compresses
     them (.jsonl.zst): such a session is not deleted, so its old file is not kept."""
     return {f.name.split(".jsonl")[0] for folder in ("sessions", "archived_sessions")
             for f in (codex / folder).glob("**/rollout-*.jsonl*")}
 
 
-def readme(folder: Path, stamp: str, version: str) -> None:
+def readme(folder: Path, stamp: str, version: str, name: str) -> None:
+    """name: what to type in `pahest restore NAME` for this backup."""
     made = datetime.strptime(stamp, "%Y-%m-%d-%H-%M-%S")
     (folder / "README.txt").write_text(
         f"A backup of your AI sessions, made by Pahest {version} on {made:%d %B %Y at %H:%M}.\n\n"
@@ -166,8 +167,8 @@ def readme(folder: Path, stamp: str, version: str) -> None:
         "            .claude and .claude.json (Claude Code), .codex (Codex),\n"
         f"            {apps.DESKTOP} (the Claude desktop app).\n"
         "            In Finder, press Cmd+Shift+. to see the folders whose names start with a dot.\n"
-        "pages/      The web pages.\n\n"
-        f"To copy the files into a folder:  pahest restore {stamp} FOLDER\n", encoding="utf-8")
+        "pages/      The page of each session. The other .html files and assets/ are part of the web pages too.\n\n"
+        f"To copy the files into a new folder:  pahest restore {name} FOLDER\n", encoding="utf-8")
 
 
 def restore(backup: Path, target: Path) -> Stats:

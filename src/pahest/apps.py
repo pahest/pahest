@@ -77,7 +77,7 @@ def copied(src: Places, dst: Places) -> Iterator[Tuple[str, Path, Path]]:
 class Found:
     app: str              # claude-code | codex | claude-desktop
     path: Path            # the transcript
-    id: str               # the name of its page: unique for the app
+    id: str               # the name of its page (plan() adds -2 when two sessions have one id)
     parent: str = ""      # the transcript of the session that started this one (a subagent)
     title: str = ""       # the name the app keeps for it apart from the transcript, or what a subagent was for
     call: str = ""        # a Claude Code subagent: the id of the tool call that started it

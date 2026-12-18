@@ -102,12 +102,12 @@ def _list(lines: List[str], i: int, depth: int) -> Tuple[str, int]:
     parts = []
     for text, *rest in items:
         cut = min((_indent(x) for x in rest if x.strip()), default=0)
-        rest = [x[cut:] for x in rest]
-        k = 0
-        while k < len(rest) and rest[k].strip() and not _block_start(rest[k]):
+        body = [text] + [x[cut:] for x in rest]
+        k = 0                                       # the first lines are text; a block (code, a list) ends them
+        while k < len(body) and body[k].strip() and not _block_start(body[k]):
             k += 1
-        html_ = "<br>".join(inline(x.strip()) for x in [text] + rest[:k])
-        more = "\n".join(rest[k:]).strip("\n")
+        html_ = "<br>".join(inline(x.strip()) for x in body[:k])
+        more = "\n".join(body[k:]).strip("\n")
         if more:
             html_ += to_html(more, depth + 1) if depth < 8 else f"<p>{esc(more)}</p>"
         parts.append(f"<li>{html_}</li>")

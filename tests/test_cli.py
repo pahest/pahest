@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import shlex
 import re
 import sys
 import tempfile
@@ -40,7 +41,6 @@ class ViewTest(HomeTest):
         self.assertFalse(Path(opened[0][7:]).exists())
         self.assertIn("Claude Code", out)
         self.assertIn("1 session\n", out)
-        self.assertNotIn("Expand all", (Path(opened[0][7:]).parent / "claude-code.html").read_text() if False else "")
         self.assertIn("Closed.", out)
         self.assertEqual(self.snapshot(), before)
 
@@ -113,6 +113,29 @@ class BackupTest(HomeTest):
         sub = "pages/claude-code/s1-agent-a1.html"
         self.assertEqual((new / sub).read_text(), (old / sub).read_text())
 
+    def test_help_after_a_command_makes_nothing(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
+        for args in (("backup", "--help"), ("restore", "x", "-h")):
+            code, out = run(*args)
+            self.assertEqual(code, 0)
+            self.assertIn("pahest restore BACKUP FOLDER", out)
+        code, out = run("backup", "--fast")
+        self.assertEqual(code, 2)
+        self.assertIn('Pahest has no option "--fast"', out)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["home"])
+
+    def test_the_restore_command_of_a_backup_in_another_folder(self):
+        root = self.tmp / "My Disk" / "backups"
+        self.assertEqual(run("backup", str(root))[0], 0)
+        readme = next(root.iterdir()) / "README.txt"
+        line = readme.read_text().splitlines()[-1]
+        name = shlex.split(line.split("pahest restore ")[1])[0]
+        code, out = run("restore", name, str(self.tmp / "restored"))
+        self.assertEqual(code, 0, out)
+        code, out = run("restore", str(root))
+        self.assertIn(f"pahest restore {line.split('pahest restore ')[1].split(' FOLDER')[0]} ~/restored", out)
+
     def test_a_stopped_run_with_the_same_process_id(self):
         root = self.tmp / "backups"
         (root / f".in-progress-{os.getpid()}" / "files").mkdir(parents=True)
@@ -142,8 +165,11 @@ class BackupTest(HomeTest):
         self.assertIn("Pahest does not write in a backup", out)
         code, out = run("restore", str(b), str(self.home / ".codex" / "old"))
         self.assertEqual(code, 2)
-        self.assertIn("Pahest does not write in ~/.codex", out)
+        self.assertIn("Pahest cannot copy into ~/.codex/old: an app keeps its own files in ~/.codex.", out)
         self.assertFalse((self.home / ".codex" / "old").exists())
+        code, out = run("restore", str(b), str(self.home))
+        self.assertEqual(code, 2)
+        self.assertIn("Pahest cannot copy into ~: an app keeps its own files in ~/.claude.", out)
 
     def test_refuses_a_folder_of_the_apps(self):
         code, out = run("backup", str(self.home / ".codex" / "backups"))
@@ -156,7 +182,7 @@ class BackupTest(HomeTest):
 
     def test_nothing_to_back_up(self):
         import shutil
-        for d in (".claude", ".codex", "Library", ".config", "AppData"):
+        for d in (".claude", ".codex", "Library", ".config"):
             shutil.rmtree(self.home / d, ignore_errors=True)
         (self.home / ".claude.json").unlink()
         code, out = run("backup", str(self.tmp / "backups"))

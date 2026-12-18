@@ -44,7 +44,7 @@ class ClaudeCodeTest(HomeTest):
     def test_facts(self):
         s = self.read()
         self.assertEqual(s.title, "Fix the login page")
-        self.assertEqual((s.folder, s.branch, s.model), ("/Users/you/projects/demo", "main", "claude-opus-5-5"))
+        self.assertEqual(s.folder, "/Users/you/projects/demo")
         self.assertEqual(sum(1 for i in s.items if i.kind == "you" and not i.who), 4)   # the request, queued, picture, /model
         self.assertEqual(s.started, parse_time("2026-10-24T10:00:00Z"))
         self.assertEqual(s.ended, parse_time("2026-10-24T10:09:00Z"))
@@ -85,8 +85,7 @@ class CodexTest(HomeTest):
 
     def test_facts(self):
         s = self.read()
-        self.assertEqual((s.title, s.folder, s.branch, s.model, s.where),
-                         ("Add a health check", "/Users/you/projects/api", "dev", "gpt-6", "Desktop app"))
+        self.assertEqual((s.title, s.folder, s.where), ("Add a health check", "/Users/you/projects/api", "Desktop app"))
 
     @unittest.skipUnless(shutil.which("zstd"), "needs the zstd program")
     def test_compressed_session(self):
@@ -138,6 +137,17 @@ class MoreShapesTest(HomeTest):
         tool = read_codex(path).items[0]
         self.assertEqual((tool.name, tool.text), ("tool search", "pdf"))
         self.assertIn("read_pdf", tool.output)
+
+    def test_slash_commands_in_system_records(self):
+        path = self.tmp / "s.jsonl"
+        command = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>"
+        jsonl(path, [cc("user", 0, message={"role": "user", "content": "hi"}),
+                     cc("system", 1, subtype="local_command", isMeta=False, content=command),
+                     cc("user", 1, message={"role": "user", "content": command}),       # the same, written twice
+                     cc("system", 1, subtype="local_command", isMeta=False,
+                        content="<local-command-stdout>Set model to opus</local-command-stdout>")])
+        self.assertEqual([(i.kind, i.text) for i in read_claude(path).items],
+                         [("you", "hi"), ("you", "/model opus"), ("note", "Set model to opus")])
 
 if __name__ == "__main__":
     unittest.main()

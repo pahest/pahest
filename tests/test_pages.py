@@ -107,6 +107,28 @@ class PagesTest(HomeTest):
         self.assertIn("could not be read in full", self.page("codex.html"))
         self.assertIn("install zstd", self.page("pages/codex/rollout-2026-10-26T09-00-00-c3.html"))
 
+    @unittest.skipUnless(__import__("shutil").which("zstd"), "needs the zstd program")
+    def test_a_cut_short_session_keeps_what_was_read(self):
+        import os, subprocess
+        from helpers import cx
+        plain = self.tmp / "rollout-2026-10-26T09-00-00-c4.jsonl"
+        jsonl(plain, [cx("session_meta", 0, {"id": "c4", "cwd": "/Users/you/projects/api"}),
+                      cx("response_item", 0, {"type": "message", "role": "user",
+                                              "content": [{"type": "input_text", "text": "Count the words"}]})]
+              + [cx("response_item", 1, {"type": "message", "role": "assistant",
+                                         "content": [{"type": "output_text", "text": f"Part {n}: " + os.urandom(1500).hex()}]})
+                 for n in range(300)])
+        zst = self.home / ".codex/sessions/2026/10/26" / (plain.name + ".zst")
+        zst.parent.mkdir(parents=True)
+        subprocess.run(["zstd", "-q", str(plain), "-o", str(zst)], check=True)
+        zst.write_bytes(zst.read_bytes()[:int(zst.stat().st_size * 0.7)])
+        counts = self.build()
+        self.assertEqual(len(counts["codex"]["errors"]), 1)
+        page = self.page("pages/codex/rollout-2026-10-26T09-00-00-c4.html")
+        self.assertIn("could not read all of this session", page)
+        self.assertIn("<title>Count the words", page)
+        self.assertIn("Part 1:", page)
+
     def test_a_page_that_cannot_be_made_does_not_stop_the_others(self):
         jsonl(self.home / ".claude/projects/p/deep.jsonl", [
             cc("user", 0, message={"role": "user", "content": "quote"}),

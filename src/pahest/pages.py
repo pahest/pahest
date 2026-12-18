@@ -19,7 +19,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from . import HOME_URL, __version__, apps, backup, markdown
 from .markdown import attr, esc
-from .transcripts import Session, parse_time, read_claude, read_codex
+from .transcripts import Session, first_line, parse_time, read_claude, read_codex
 
 ASSETS = Path(__file__).with_name("assets")
 TOP = "Your AI sessions"                # the start page
@@ -200,12 +200,12 @@ def _reason(e: Exception) -> str:
 def render(job: Job) -> dict:
     """Read one transcript and write its page. Runs in a worker process; returns what the lists need.
     A session that cannot be read, or whose page cannot be made, gets a page that says why."""
-    path, error = Path(job.path), ""
+    path, error, s = Path(job.path), "", Session()
     try:
-        s = read_codex(path) if job.app == "codex" else read_claude(path)
-    except Exception as e:  # noqa: BLE001 - one bad session must not stop the others
-        s, error = Session(), _reason(e)
-    title = job.title or s.title or ("Subagent" if job.parent else "Untitled session")
+        (read_codex if job.app == "codex" else read_claude)(path, s)
+    except Exception as e:  # noqa: BLE001 - one bad session must not stop the others: show what was read
+        error = _reason(e)
+    title = job.title or s.title or first_line(s.first) or ("Subagent" if job.parent else "Untitled session")
     try:
         page = session_page(job, s, title, error)
     except Exception as e:  # noqa: BLE001

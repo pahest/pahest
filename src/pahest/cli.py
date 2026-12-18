@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import shlex
 import shutil
 import signal
 import sys
@@ -24,6 +25,7 @@ and makes backups of them. It only reads the apps' files and never goes online.
   pahest backup                   save a backup in {DEFAULT_FOLDER}
   pahest backup FOLDER            save a backup in FOLDER
   pahest restore                  list your backups
+  pahest restore FOLDER           list the backups in another FOLDER
   pahest restore BACKUP FOLDER    copy the files of a backup into a new FOLDER
   pahest --version                show the version of Pahest"""
 
@@ -33,11 +35,13 @@ def _short(path) -> str:
 
 
 def _size(n: float) -> str:
-    for unit in ("bytes", "KB", "MB", "GB"):
-        if n < 1000 or unit == "GB":
-            return f"{n:,.0f} {unit}" if unit == "bytes" else f"{n:,.1f} {unit}"
+    if n < 1000:
+        return f"{n:,.0f} bytes"
+    for unit in ("KB", "MB"):
         n /= 1000
-    return ""
+        if n < 1000:
+            return f"{n:,.1f} {unit}"
+    return f"{n / 1000:,.1f} GB"
 
 
 def _seconds(t0: float) -> str:
@@ -57,13 +61,12 @@ def _done_status() -> None:
 
 
 def _make_pages(out: Path, places: apps.Places, note: str, reuse: Optional[Path] = None) -> Dict[str, dict]:
+    """Make the pages, and print the number of sessions of each app and the sessions that could not be read."""
     counts = pages.build(out, places, note, lambda done, total: _status(f"Making the pages: {done:,} of {total:,}"),
                          reuse)
     _done_status()
-    return counts
-
-
-def _errors(counts: Dict[str, dict]) -> None:
+    for app, c in counts.items():
+        print(f"  {apps.NAMES[app]:<14}{pages.count(c['sessions'], 'session'):>14}")
     errors = [e for c in counts.values() for e in c["errors"]]
     if errors:
         common = max(set(errors), key=errors.count)
@@ -72,6 +75,7 @@ def _errors(counts: Dict[str, dict]) -> None:
         else:
             print(f"  {len(errors):,} sessions could not be read in full. Their pages say why"
                   + (f", for example: {common}." if errors.count(common) > 1 else "."))
+    return counts
 
 
 def _stop_on_signals() -> None:
@@ -110,9 +114,6 @@ def view() -> int:
         if not counts:
             print(f"No sessions found. {apps.WHERE}")
             return 1
-        for app, c in counts.items():
-            print(f"  {apps.NAMES[app]:<14}{pages.count(c['sessions'], 'session'):>14}")
-        _errors(counts)
         url = (folder / "index.html").as_uri()
         webbrowser.open(url)
         print(f"\nOpened in your browser: {url}")
@@ -173,15 +174,12 @@ def make_backup(target: str) -> int:
             print(f"Found nothing to back up. {apps.WHERE}")
             shutil.rmtree(work, ignore_errors=True)
             return 1
-        counts = _make_pages(work, apps.in_backup(work / "files"), f"Backup of {pages.when(datetime.now())}.", previous)
-        for app, c in counts.items():
-            print(f"  {apps.NAMES[app]:<14}{pages.count(c['sessions'], 'session'):>14}")
+        _make_pages(work, apps.in_backup(work / "files"), f"Backup of {pages.when(datetime.now())}.", previous)
         if kept.files:
             print(f"  Kept {kept.files:,} files that the apps deleted, from the previous backup.")
-        _errors(counts)
         if (root / stamp).exists():                     # another backup took this name while this one ran
             stamp = _new_stamp(root)
-        backup.readme(work, stamp, __version__)
+        backup.readme(work, stamp, __version__, _name(root / stamp))
         work.rename(root / stamp)
     except KeyboardInterrupt:
         shutil.rmtree(work, ignore_errors=True)
@@ -201,6 +199,13 @@ def make_backup(target: str) -> int:
     return 1 if total.problems else 0
 
 
+def _name(folder: Path) -> str:
+    """What to type in `pahest restore NAME` for this backup."""
+    if folder.parent.resolve() == Path(DEFAULT_FOLDER).expanduser().resolve():
+        return folder.name
+    return shlex.quote(_short(folder)) if " " in str(folder) else _short(folder)
+
+
 def _list(root: Path) -> int:
     found = backup.backups(root)
     if not found:
@@ -209,8 +214,7 @@ def _list(root: Path) -> int:
     print(f"Backups in {_short(root)}:")
     for b in reversed(found):
         print(f"  {b.name}")
-    example = found[-1].name if root == Path(DEFAULT_FOLDER).expanduser() else _short(found[-1])
-    print(f"\nTo copy the files of one into a new folder:  pahest restore {example} ~/restored")
+    print(f"\nTo copy the files of one into a new folder:  pahest restore {_name(found[-1])} ~/restored")
     return 0
 
 
@@ -232,8 +236,8 @@ def restore(name: Optional[str], target: Optional[str]) -> int:
     dest = Path(target).expanduser().resolve()
     app = backup.overlaps_apps(dest)
     if app:
-        print(f"Pahest does not write in {_short(app)}, where an app keeps its own files. Give a new folder "
-              "outside it, then copy the files that you need yourself.")
+        print(f"Pahest cannot copy into {_short(dest)}: an app keeps its own files in {_short(app)}. "
+              "Give a new folder, for example ~/restored. Then copy the files that you need yourself.")
         return 2
     if os.path.commonpath([dest, source.resolve()]) == str(source.resolve()):
         print("Pahest does not write in a backup. Give a new folder outside it.")
@@ -260,12 +264,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args:
         return view()
     command, rest = args[0], args[1:]
-    if command in ("help", "--help", "-h"):
+    if command in ("help", "--help", "-h") or "--help" in rest or "-h" in rest:
         print(HELP)
         return 0
     if command == "--version":
         print(f"pahest {__version__}")
         return 0
+    options = [w for w in rest if w.startswith("-")]
+    if command in ("backup", "restore") and options:
+        print(f'Pahest has no option "{options[0]}".  Type  pahest help  to see the commands.')
+        return 2
     if command == "backup" and len(rest) <= 1:
         return make_backup(rest[0] if rest else DEFAULT_FOLDER)
     if command == "restore" and len(rest) <= 2:

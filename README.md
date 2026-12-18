@@ -67,7 +67,7 @@ The folder then has the same folders as your home folder: `.claude` is Claude Co
 - **It does not back up your projects.** It saves the sessions: what you wrote to the AI apps, what they answered, and the files that the apps keep about the sessions. Keep another backup for your code and documents.
 - **Only what is on your computer.** Chats on claude.ai and chatgpt.com are on the companies' servers. Use each app's own export: *Settings → Privacy → Export data* (Claude) and *Settings → Data controls → Export data* (ChatGPT).
 - **Some thinking cannot be read.** The apps keep part of the AI's thinking encrypted. The pages do not show it.
-- **It never copies your logins** (`.credentials.json`, `auth.json`), caches or logs.
+- **It never copies your logins** (`.credentials.json`, `auth.json`), caches or logs. But a backup has all that you typed and pasted, and settings files can hold API keys: keep your backups private.
 - It is made for macOS, and it also works on Linux. Without Homebrew, you need Python 3.9 or later, and the `zstd` program for older Codex sessions if your Python is older than 3.14.
 - It is not made by, or connected to, Anthropic or OpenAI. It is open source ([MIT license](LICENSE)).
 

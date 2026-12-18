@@ -42,8 +42,6 @@ class Session:
     started: Optional[datetime] = None
     ended: Optional[datetime] = None
     folder: str = ""                # the working folder
-    branch: str = ""                # the git branch
-    model: str = ""
     where: str = ""                 # Desktop app | VS Code | JetBrains | Automation ("" for the terminal)
     first: str = ""                 # your first message
 
@@ -218,17 +216,16 @@ _TAG = re.compile(r"<(command-name|command-args|command-message|local-command-st
                   r"bash-input|bash-stdout|bash-stderr)>(.*?)</\1>", re.S)
 
 
-def claude_where(entrypoint) -> str:
-    e = str(entrypoint or "").lower()
+def where(app_name, automation: bool) -> str:
+    """Where a session ran, from the name of the program that wrote it ("" for the terminal)."""
+    e = str(app_name or "").lower()
     if "desktop" in e:
         return "Desktop app"
     if "vscode" in e:
         return "VS Code"
     if "jetbrains" in e:
         return "JetBrains"
-    if e.startswith("sdk") or "action" in e:
-        return "Automation"
-    return ""
+    return "Automation" if automation else ""
 
 
 def _claude_sender(o: dict, text: str) -> str:
@@ -264,6 +261,10 @@ def _claude_blocks(content, files: list) -> List[str]:
     return texts
 
 
+def _repeated(s: Session, kind: str, text: str) -> bool:
+    return bool(s.items) and s.items[-1].kind == kind and s.items[-1].text == text
+
+
 def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: List[str]) -> None:
     """A message in your place: what you typed, a slash command, a ! command, or one sent by the app."""
     text = _CAVEAT.sub("", _REMINDER.sub("", text)).strip()
@@ -276,9 +277,12 @@ def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: List[
         elif "bash-input" in tags:
             text = "! " + tags["bash-input"]
         else:                       # the output of a slash command or a ! command
-            out = "\n".join(v for k, v in tags.items() if k.endswith(("stdout", "stderr")) and v)
-            if out or rest:
-                s.items.append(Item("note", _ANSI.sub("", (out + "\n\n" + rest).strip()), when, who="Command output"))
+            out = _ANSI.sub("", "\n".join(v for k, v in tags.items() if k.endswith(("stdout", "stderr")) and v)
+                            + "\n\n" + rest).strip()
+            if out and not _repeated(s, "note", out):
+                s.items.append(Item("note", out, when, who="Command output"))
+            return
+        if _repeated(s, "you", text):   # Claude Code can write a command twice: as your message and as a note
             return
     if not text and not files:
         return
@@ -291,8 +295,9 @@ def _claude_you(s: Session, o: dict, text: str, files: list, when, queued: List[
     _add_you(s, Item("you", text, when, who=_claude_sender(o, text), files=files))
 
 
-def read_claude(path: Path) -> Session:
-    s = Session()
+def read_claude(path: Path, s: Optional[Session] = None) -> Session:
+    """Read into s, if given, so that what was read stays when a part of the file cannot be read."""
+    s = Session() if s is None else s
     calls: Dict[str, Item] = {}
     queued: List[str] = []
     ai_title = custom = summary = ""
@@ -312,11 +317,14 @@ def read_claude(path: Path) -> Session:
         when = parse_time(o.get("timestamp"))
         s.saw(when)
         s.folder = s.folder or str(o.get("cwd") or "")
-        s.branch = s.branch or str(o.get("gitBranch") or "")
-        s.where = s.where or claude_where(o.get("entrypoint"))
+        if not s.where:
+            e = str(o.get("entrypoint") or "").lower()
+            s.where = where(e, e.startswith("sdk") or "action" in e)
         if t == "system":
             if o.get("subtype") == "compact_boundary":
                 s.items.append(Item("compacted", when=when))
+            elif o.get("subtype") == "local_command" and isinstance(o.get("content"), str):
+                _claude_you(s, o, o["content"], [], when, queued)      # a slash command, or its output
             continue
         if t == "attachment":
             a = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
@@ -331,9 +339,6 @@ def read_claude(path: Path) -> Session:
         msg = o.get("message") if isinstance(o.get("message"), dict) else {}
         content = msg.get("content")
         if t == "assistant":
-            model = str(msg.get("model") or "")
-            if model and not model.startswith("<"):
-                s.model = model
             for b in content if isinstance(content, list) else [{"type": "text", "text": content}]:
                 if not isinstance(b, dict):
                     continue
@@ -353,9 +358,9 @@ def read_claude(path: Path) -> Session:
         if o.get("isMeta"):             # a note Claude Code added, not typed by you: only its pictures are shown
             files = []
             _claude_blocks(content, files)
-            mine = [i for i in s.items if i.kind == "you"]
-            if files and mine:
-                mine[-1].files += files     # the pictures you sent with a command (/review with a screenshot)
+            mine = next((i for i in reversed(s.items) if i.kind == "you"), None) if files else None
+            if mine:
+                mine.files += files         # the pictures you sent with a command (/review with a screenshot)
             continue
         files = []
         for b in content if isinstance(content, list) else []:
@@ -387,19 +392,6 @@ CODEX_CONTEXT_TAGS = {"environment_context", "codex_internal_context", "goal_con
 CODEX_CONTEXT_STARTS = ("# AGENTS.md instructions", "## AGENTS.md instructions", "<permissions instructions>",
                         "</image>")
 _OPEN_TAG = re.compile(r"\s*<([A-Za-z_][\w\-]*)[^>\n]*>")
-
-
-def codex_where(meta: dict) -> str:
-    o = str(meta.get("originator") or "").lower()
-    if "desktop" in o:
-        return "Desktop app"
-    if "vscode" in o:
-        return "VS Code"
-    if "jetbrains" in o:
-        return "JetBrains"
-    if "exec" in o or meta.get("source") == "exec":
-        return "Automation"
-    return ""
 
 
 def codex_helper(meta: dict) -> str:
@@ -481,8 +473,9 @@ def codex_meta(path: Path) -> dict:
     return {}
 
 
-def read_codex(path: Path) -> Session:
-    s = Session()
+def read_codex(path: Path, s: Optional[Session] = None) -> Session:
+    """Read into s, if given, so that what was read stays when a part of the file cannot be read."""
+    s = Session() if s is None else s
     calls: Dict[str, Item] = {}
     meta: dict = {}
     for o in records(path, CODEX_SKIP):
@@ -493,11 +486,8 @@ def read_codex(path: Path) -> Session:
         if t == "session_meta":
             if not meta:
                 meta = p
-                git = p.get("git") if isinstance(p.get("git"), dict) else {}
-                s.folder, s.branch, s.where = str(p.get("cwd") or ""), str(git.get("branch") or ""), codex_where(p)
-            continue
-        if t == "turn_context":
-            s.model = str(p.get("model") or s.model)
+                origin = str(p.get("originator") or "").lower()
+                s.folder, s.where = str(p.get("cwd") or ""), where(origin, "exec" in origin or p.get("source") == "exec")
             continue
         if t == "compacted":
             s.items.append(Item("compacted", when=when))

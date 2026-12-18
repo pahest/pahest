@@ -24,7 +24,7 @@ Pahest shows the sessions of Claude Code, Codex and the Claude desktop app as we
 | `pages.py` → `_write` | In a backup, a page or picture that is the same as in the previous backup is a clone of it. |
 | `assets/` | `style.css` and `pahest.js` (the search box and "Expand all"). |
 
-A backup folder is `files/` (the apps' files, in the layout of a home folder), `pages/`, `index.html`, one list page for each app and `README.txt`.
+A backup folder is `files/` (the apps' files, in the layout of a home folder), `pages/`, `assets/`, `index.html`, one list page for each app and `README.txt`.
 
 ## Working on it
 
