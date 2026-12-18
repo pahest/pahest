@@ -67,8 +67,11 @@ def _errors(counts: Dict[str, dict]) -> None:
     errors = [e for c in counts.values() for e in c["errors"]]
     if errors:
         common = max(set(errors), key=errors.count)
-        print(f"  {pages.count(len(errors), 'session')} could not be read in full. Their pages say why"
-              + (f", for example: {common}." if errors.count(common) > 1 or len(errors) == 1 else "."))
+        if len(errors) == 1:
+            print(f"  1 session could not be read in full: {common}.")
+        else:
+            print(f"  {len(errors):,} sessions could not be read in full. Their pages say why"
+                  + (f", for example: {common}." if errors.count(common) > 1 else "."))
 
 
 def _stop_on_signals() -> None:
@@ -91,7 +94,7 @@ def _running(folder: Path) -> bool:
 
 def view() -> int:
     if not sys.stdin.isatty():
-        print("pahest shows your sessions until you press Enter, so it needs a terminal. "
+        print("Pahest shows your sessions until you press Enter, so it needs a terminal. "
               "To keep the pages, make a backup: pahest backup")
         return 2
     for old in Path(tempfile.gettempdir()).glob("pahest-view-*"):     # left by a run that could not clean up

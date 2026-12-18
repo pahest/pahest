@@ -190,6 +190,8 @@ def _worth_listing(s: Session) -> bool:
 
 
 def _reason(e: Exception) -> str:
+    if type(e).__name__ in ("ZstdError", "EOFError"):          # Python's own reader of compressed files
+        return "the compressed file is damaged"
     if isinstance(e, OSError):
         return str(e.args[0] if len(e.args) == 1 else e.strerror or e)
     return f"{type(e).__name__}: {e}"
